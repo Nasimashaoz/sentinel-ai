@@ -30,7 +30,7 @@ class TestKubernetesCollector:
             mock_event.message = "Memory limit exceeded for container app"
             mock_event.involved_object.name = "my-pod-abc123"
             mock_event.involved_object.namespace = "production"
-            mock_event.last_timestamp = None
+            mock_event.last_timestamp = "2026-04-13T10:00:00Z"
             mock_event.event_time = None
             result = c._parse_event(mock_event)
             assert result is not None
@@ -47,7 +47,7 @@ class TestKubernetesCollector:
             mock_event.message = "Back-off pulling image \"private.registry/app:latest\""
             mock_event.involved_object.name = "my-deployment-xyz"
             mock_event.involved_object.namespace = "default"
-            mock_event.last_timestamp = None
+            mock_event.last_timestamp = "2026-04-13T10:00:00Z"
             mock_event.event_time = None
             result = c._parse_event(mock_event)
             assert result is not None

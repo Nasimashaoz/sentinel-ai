@@ -80,6 +80,57 @@ class KubernetesCollector:
         self._last_event_time = datetime.now(timezone.utc)
         return events
 
+    def _parse_event(self, event) -> Optional[dict]:
+        reason = event.reason or ""
+        msg = event.message or ""
+        namespace = event.involved_object.namespace if event.involved_object else "unknown"
+        name = event.involved_object.name if event.involved_object else "unknown"
+        kind = event.involved_object.kind if event.involved_object else "unknown"
+
+        event_time = event.last_timestamp or event.event_time
+        timestamp = event_time.isoformat() if hasattr(event_time, 'isoformat') else str(event_time)
+
+        # OOMKilled event parsing
+        if reason in ("OOMKilling",):
+            return {
+                "type": "K8S_OOM_KILLED",
+                "source_ip": "kubernetes",
+                "service": f"k8s:{namespace}/{name}",
+                "namespace": namespace,
+                "resource": f"{kind}/{name}",
+                "reason": reason,
+                "raw": f"{reason}: {msg} pod: {name}",
+                "timestamp": timestamp,
+            }
+
+        # Pod crash
+        elif reason in ("Killed", "Failed"):
+            return {
+                "type": "K8S_POD_CRASH",
+                "source_ip": "kubernetes",
+                "service": f"k8s:{namespace}/{name}",
+                "namespace": namespace,
+                "resource": f"{kind}/{name}",
+                "reason": reason,
+                "raw": f"{reason}: {msg}",
+                "timestamp": timestamp,
+            }
+
+        # Image pull failure
+        elif reason in ("ErrImagePull", "ImagePullBackOff", "BackOff"):
+            return {
+                "type": "K8S_IMAGE_PULL_BACKOFF" if reason == "BackOff" else "K8S_IMAGE_PULL_FAILURE",
+                "source_ip": "kubernetes",
+                "service": f"k8s:{namespace}/{name}",
+                "namespace": namespace,
+                "resource": f"{kind}/{name}",
+                "reason": reason,
+                "raw": f"{reason}: {msg}",
+                "timestamp": timestamp,
+            }
+
+        return None
+
     def _collect_pod_events(self, since: datetime) -> list:
         events = []
         try:
@@ -98,37 +149,9 @@ class KubernetesCollector:
                 if event_time.replace(tzinfo=timezone.utc) < since:
                     continue
 
-                reason = event.reason or ""
-                msg = event.message or ""
-                namespace = event.metadata.namespace
-                name = event.involved_object.name or ""
-                kind = event.involved_object.kind or ""
-
-                # Pod crash / OOMKilled
-                if reason in ("BackOff", "OOMKilling", "Killed", "Failed"):
-                    events.append({
-                        "type": "K8S_POD_CRASH",
-                        "source_ip": "kubernetes",
-                        "service": f"k8s:{namespace}/{name}",
-                        "namespace": namespace,
-                        "resource": f"{kind}/{name}",
-                        "reason": reason,
-                        "raw": f"{reason}: {msg}",
-                        "timestamp": event_time.isoformat(),
-                    })
-
-                # Image pull failure — possible supply chain attack
-                elif reason in ("ErrImagePull", "ImagePullBackOff"):
-                    events.append({
-                        "type": "K8S_IMAGE_PULL_FAILURE",
-                        "source_ip": "kubernetes",
-                        "service": f"k8s:{namespace}/{name}",
-                        "namespace": namespace,
-                        "resource": f"{kind}/{name}",
-                        "reason": reason,
-                        "raw": f"{reason}: {msg}",
-                        "timestamp": event_time.isoformat(),
-                    })
+                parsed_event = self._parse_event(event)
+                if parsed_event:
+                    events.append(parsed_event)
 
         except Exception as e:
             log.debug(f"K8s pod events error: {e}")

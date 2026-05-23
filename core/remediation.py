@@ -73,10 +73,28 @@ REMEDIATION_PLAYBOOK = {
 class RemediationEngine:
     def __init__(self):
         self.dry_run = not AUTO_REMEDIATE
+        self.enabled = AUTO_REMEDIATE
         if self.dry_run:
             log.info("🔒 Remediation: DRY RUN mode (set AUTO_REMEDIATE=true to enable)")
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        """Dynamically validate command against whitelist templates using regex."""
+        import re
+        for key, playbook in REMEDIATION_PLAYBOOK.items():
+            template = playbook.get("command")
+            if not template:
+                continue
+
+            # Escape the template string except for the {} placeholders
+            # Replace format parameters like {source_ip} with a strict regex class
+            pattern = re.escape(template)
+            pattern = re.sub(r'\\{[a-zA-Z0-9_]+\\}', r'[a-zA-Z0-9_.-]+', pattern)
+
+            if re.fullmatch(pattern, cmd):
+                return True
+        return False
 
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
@@ -110,6 +128,9 @@ class RemediationEngine:
         # Safety gate
         safe = playbook.get("safe_for_auto", False)
         critical_ok = AUTO_REMEDIATE_CRITICAL or risk not in ("CRITICAL",)
+
+        if not self._is_safe_command(cmd):
+            return {"action": "none", "reason": "Command not dynamically safe / not in whitelist"}
 
         if self.dry_run:
             result = self._dry_run(cmd, rollback, playbook["description"])

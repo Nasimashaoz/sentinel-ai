@@ -98,17 +98,30 @@ class AWSCollector:
         return events
 
     def _parse_event(self, ct_event: dict) -> Optional[dict]:
-        event_name = ct_event.get("EventName", "")
+        # Support both PascalCase and camelCase keys for eventName and others
+        event_name = ct_event.get("EventName", ct_event.get("eventName", ""))
+
         username = ct_event.get("Username", "unknown")
-        source_ip = ct_event.get("SourceIPAddress", "unknown")
-        event_time = ct_event.get("EventTime", datetime.now(timezone.utc))
-        resources = [r.get("ResourceName", "") for r in ct_event.get("Resources", [])]
+        user_identity = ct_event.get("userIdentity", ct_event.get("UserIdentity", {}))
+
+        # Handle case where user is nested in userIdentity
+        if isinstance(user_identity, dict):
+            if user_identity.get("type") == "Root":
+                username = "root"
+            elif user_identity.get("userName"):
+                username = user_identity.get("userName")
+
+        source_ip = ct_event.get("SourceIPAddress", ct_event.get("sourceIPAddress", "unknown"))
+        event_time = ct_event.get("EventTime", ct_event.get("eventTime", datetime.now(timezone.utc)))
+
+        resources_list = ct_event.get("Resources", ct_event.get("resources", []))
+        resources = [r.get("ResourceName", r.get("resourceName", "")) for r in resources_list]
         resource_str = ", ".join(resources) if resources else "N/A"
 
         # Root account usage — always CRITICAL
-        if username == "root":
+        if username == "root" or event_name == "ConsoleLogin" and username == "root":
             return {
-                "type": "AWS_ROOT_USAGE",
+                "type": "AWS_ROOT_LOGIN" if event_name == "ConsoleLogin" else "AWS_ROOT_USAGE",
                 "source_ip": source_ip,
                 "service": f"AWS:{event_name}",
                 "aws_event": event_name,
@@ -122,7 +135,7 @@ class AWSCollector:
         # CloudTrail disabled — attack covering tracks
         if event_name in ("StopLogging", "DeleteTrail"):
             return {
-                "type": "AWS_LOGGING_DISABLED",
+                "type": "AWS_CLOUDTRAIL_DISABLED",
                 "source_ip": source_ip,
                 "service": f"AWS:CloudTrail",
                 "aws_event": event_name,

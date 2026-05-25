@@ -17,9 +17,10 @@ import asyncio
 import logging
 import os
 import subprocess
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 import json
+import re
 
 log = logging.getLogger(__name__)
 
@@ -78,6 +79,24 @@ class RemediationEngine:
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
 
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        """Strictly validate command against whitelist templates."""
+        for threat_type, playbook in REMEDIATION_PLAYBOOK.items():
+            template = playbook.get("command")
+            if not template:
+                continue
+
+            # Convert template to regex pattern
+            # Escape the static parts, then replace the escaped {variables} with strict character class
+            pattern = re.escape(template)
+            pattern = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[a-zA-Z0-9_.-]+', pattern)
+
+            # Require exact match
+            if re.fullmatch(pattern, cmd):
+                return True
+        return False
+
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
         t_type = threat.get("type", "")
@@ -113,12 +132,15 @@ class RemediationEngine:
 
         if self.dry_run:
             result = self._dry_run(cmd, rollback, playbook["description"])
-        elif safe and critical_ok:
+        elif safe and critical_ok and self._is_safe_command(cmd):
             result = await self._execute(cmd, rollback, playbook["description"])
         else:
+            reason = f"Manual approval required (safe={safe}, risk={risk})"
+            if not self._is_safe_command(cmd):
+                reason = "Command rejected by safety whitelist"
             result = {
                 "action": "skipped",
-                "reason": f"Manual approval required (safe={safe}, risk={risk})",
+                "reason": reason,
                 "command": cmd,
                 "rollback": rollback,
             }
@@ -156,7 +178,7 @@ class RemediationEngine:
 
     def _audit(self, threat: dict, cmd: str, rollback: str, result: dict):
         entry = {
-            "ts": datetime.utcnow().isoformat(),
+            "ts": datetime.now(timezone.utc).isoformat(),
             "threat_type": threat.get("type"),
             "risk": threat.get("risk"),
             "source_ip": threat.get("source_ip"),

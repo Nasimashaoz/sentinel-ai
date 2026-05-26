@@ -17,7 +17,7 @@ import asyncio
 import logging
 import os
 import subprocess
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 import json
 
@@ -70,13 +70,36 @@ REMEDIATION_PLAYBOOK = {
 }
 
 
+import re
+
 class RemediationEngine:
     def __init__(self):
         self.dry_run = not AUTO_REMEDIATE
+        self.enabled = not self.dry_run
         if self.dry_run:
             log.info("🔒 Remediation: DRY RUN mode (set AUTO_REMEDIATE=true to enable)")
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        """Strictly validate commands against the whitelist playbook."""
+        for playbook in REMEDIATION_PLAYBOOK.values():
+            if not playbook.get("command"):
+                continue
+
+            # Escape the base string to make regex safe
+            base_pattern = re.escape(playbook["command"])
+
+            # Re-replace escaped placeholders like \{source_ip\} with regex capturing alphanumeric + common safe chars
+            # In Python 3.12, re.escape escapes '{' and '}'
+            # Pattern aims to match any parameter like {source_ip}, {pid}, etc.
+            safe_pattern = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[a-zA-Z0-9_.-]+', base_pattern)
+
+            # Ensure the match is complete from start to finish
+            if re.fullmatch(safe_pattern, cmd):
+                return True
+
+        return False
 
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
@@ -111,7 +134,16 @@ class RemediationEngine:
         safe = playbook.get("safe_for_auto", False)
         critical_ok = AUTO_REMEDIATE_CRITICAL or risk not in ("CRITICAL",)
 
-        if self.dry_run:
+        is_safe = self._is_safe_command(cmd)
+
+        if not is_safe:
+            result = {
+                "action": "error",
+                "reason": "Command rejected by strict whitelist validation",
+                "command": cmd,
+                "rollback": rollback,
+            }
+        elif self.dry_run:
             result = self._dry_run(cmd, rollback, playbook["description"])
         elif safe and critical_ok:
             result = await self._execute(cmd, rollback, playbook["description"])
@@ -156,7 +188,7 @@ class RemediationEngine:
 
     def _audit(self, threat: dict, cmd: str, rollback: str, result: dict):
         entry = {
-            "ts": datetime.utcnow().isoformat(),
+            "ts": datetime.now(timezone.utc).isoformat(),
             "threat_type": threat.get("type"),
             "risk": threat.get("risk"),
             "source_ip": threat.get("source_ip"),

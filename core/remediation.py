@@ -70,13 +70,34 @@ REMEDIATION_PLAYBOOK = {
 }
 
 
+import re
+
 class RemediationEngine:
     def __init__(self):
+        self.enabled = AUTO_REMEDIATE
         self.dry_run = not AUTO_REMEDIATE
         if self.dry_run:
             log.info("🔒 Remediation: DRY RUN mode (set AUTO_REMEDIATE=true to enable)")
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        if not cmd:
+            return False
+
+        for playbook in REMEDIATION_PLAYBOOK.values():
+            for key in ["command", "rollback"]:
+                template = playbook.get(key)
+                if not template:
+                    continue
+
+                # Escape the template but allow variables
+                escaped = re.escape(template)
+                # Allow broader characters for variables (like : / for ARNs/paths) but strictly disallow spaces and command injection characters like ;, |, &, \n
+                pattern = re.sub(r'\\?\{[a-zA-Z0-9_]+\\?\}', r'[^\s;&|]+'.replace('\\s', ' \\t\\n\\r\\f\\v'), escaped)
+                if re.fullmatch(pattern, cmd):
+                    return True
+        return False
 
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
@@ -111,7 +132,14 @@ class RemediationEngine:
         safe = playbook.get("safe_for_auto", False)
         critical_ok = AUTO_REMEDIATE_CRITICAL or risk not in ("CRITICAL",)
 
-        if self.dry_run:
+        if not self._is_safe_command(cmd):
+            result = {
+                "action": "skipped",
+                "reason": "Command not in whitelist",
+                "command": cmd,
+                "rollback": rollback,
+            }
+        elif self.dry_run:
             result = self._dry_run(cmd, rollback, playbook["description"])
         elif safe and critical_ok:
             result = await self._execute(cmd, rollback, playbook["description"])

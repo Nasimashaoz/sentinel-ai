@@ -1,3 +1,4 @@
+from datetime import timezone
 """
 Sentinel AI — Multi-Server Mesh Node
 
@@ -42,7 +43,7 @@ class MeshNode:
         """Send a detected threat to the mesh coordinator."""
         if not self.enabled:
             return
-        payload = {**threat, "server": SERVER_NAME, "timestamp": threat.get("timestamp", datetime.utcnow().isoformat())}
+        payload = {**threat, "server": SERVER_NAME, "timestamp": threat.get("timestamp", datetime.now(timezone.utc).isoformat())}
         try:
             async with aiohttp.ClientSession() as session:
                 async with session.post(
@@ -81,7 +82,7 @@ class MeshNode:
             async with aiohttp.ClientSession() as session:
                 await session.post(
                     f"{self.coordinator}/api/heartbeat",
-                    json={"server": SERVER_NAME, "ts": datetime.utcnow().isoformat()},
+                    json={"server": SERVER_NAME, "ts": datetime.now(timezone.utc).isoformat()},
                     headers=self._headers,
                     timeout=aiohttp.ClientTimeout(total=3),
                 )

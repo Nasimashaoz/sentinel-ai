@@ -1,3 +1,4 @@
+from datetime import timezone
 """
 Sentinel AI — Real-time Web Dashboard
 Flask-based live threat feed, incident timeline, and risk heatmap.
@@ -53,7 +54,7 @@ def api_incidents():
 @app.route("/api/stats")
 def api_stats():
     incidents = load_incidents()
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     last_24h = [i for i in incidents if _within_hours(i.get("timestamp", ""), 24)]
     return jsonify({
         "total_all_time": len(incidents),
@@ -88,7 +89,7 @@ def stream():
 def _within_hours(ts_str, hours):
     try:
         ts = datetime.fromisoformat(ts_str)
-        return datetime.utcnow() - ts < timedelta(hours=hours)
+        return datetime.now(timezone.utc) - ts < timedelta(hours=hours)
     except Exception:
         return False
 

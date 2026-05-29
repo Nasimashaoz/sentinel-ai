@@ -1,3 +1,4 @@
+from datetime import timezone
 """
 Sentinel AI — PagerDuty Alert Channel
 Triggers PagerDuty incidents for CRITICAL and HIGH threats.
@@ -43,7 +44,7 @@ class PagerDutyAlerter:
                 "summary": f"{risk}: {t_type} from {threat.get('source_ip', 'unknown')}",
                 "severity": severity,
                 "source": threat.get("service", "sentinel-ai"),
-                "timestamp": threat.get("timestamp", datetime.utcnow().isoformat()),
+                "timestamp": threat.get("timestamp", datetime.now(timezone.utc).isoformat()),
                 "custom_details": {
                     "risk": risk,
                     "source_ip": threat.get("source_ip"),

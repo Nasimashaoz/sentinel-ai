@@ -1,3 +1,4 @@
+from datetime import timezone
 """
 Sentinel AI — Discord Alert Channel
 Sends rich embed alerts to a Discord channel via webhook.
@@ -46,7 +47,7 @@ class DiscordAlerter:
                 "color": color,
                 "fields": fields,
                 "footer": {"text": "Sentinel AI • github.com/Nasimashaoz/sentinel-ai"},
-                "timestamp": threat.get("timestamp", datetime.utcnow().isoformat()),
+                "timestamp": threat.get("timestamp", datetime.now(timezone.utc).isoformat()),
             }]
         }
 

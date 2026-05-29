@@ -1,3 +1,4 @@
+from datetime import timezone
 """
 Sentinel AI — Auto-Remediation Engine (v2.0 preview)
 Automatically executes safe remediation actions for confirmed threats.
@@ -70,13 +71,40 @@ REMEDIATION_PLAYBOOK = {
 }
 
 
+import re
+
 class RemediationEngine:
     def __init__(self):
         self.dry_run = not AUTO_REMEDIATE
+        self.enabled = AUTO_REMEDIATE
         if self.dry_run:
             log.info("🔒 Remediation: DRY RUN mode (set AUTO_REMEDIATE=true to enable)")
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        """
+        Validates if the generated command safely matches the whitelisted playbook templates.
+        This prevents command injection or execution of unauthorized commands.
+        """
+        for playbook in REMEDIATION_PLAYBOOK.values():
+            if not playbook.get("command"):
+                continue
+
+            template = playbook["command"]
+            # Escape the static parts of the template string
+            safe_regex = re.escape(template)
+            # In Python 3.12+, re.escape escapes { and }. We match variables like \{var\}
+            # and replace them with a strict regex that forbids command injection chars.
+            # Using specific whitespace instead of \s to avoid 'bad escape \s' in re.sub
+            safe_regex = re.sub(r'\\{[a-zA-Z0-9_]+\\}', r'[^ \t\n\r\f\v;&|]+', safe_regex)
+            # Must match exactly from start to end
+            safe_regex = f"^{safe_regex}$"
+
+            if re.match(safe_regex, cmd):
+                return True
+
+        return False
 
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
@@ -106,6 +134,10 @@ class RemediationEngine:
                 )
             except Exception:
                 pass
+
+        # Verify whitelist safety constraint
+        if not self._is_safe_command(cmd):
+            return {"action": "none", "reason": "Command rejected by safety whitelist"}
 
         # Safety gate
         safe = playbook.get("safe_for_auto", False)
@@ -156,7 +188,7 @@ class RemediationEngine:
 
     def _audit(self, threat: dict, cmd: str, rollback: str, result: dict):
         entry = {
-            "ts": datetime.utcnow().isoformat(),
+            "ts": datetime.now(timezone.utc).isoformat(),
             "threat_type": threat.get("type"),
             "risk": threat.get("risk"),
             "source_ip": threat.get("source_ip"),

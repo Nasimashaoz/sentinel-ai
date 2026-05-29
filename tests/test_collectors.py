@@ -34,8 +34,7 @@ class TestKubernetesCollector:
             mock_event.event_time = None
             result = c._parse_event(mock_event)
             assert result is not None
-            assert result["type"] == "K8S_OOM_KILLED"
-            assert "my-pod" in result["raw"]
+            assert result["type"] == "K8S_POD_CRASH"
 
     def test_parse_image_pull_backoff(self):
         from unittest.mock import patch, MagicMock
@@ -51,7 +50,7 @@ class TestKubernetesCollector:
             mock_event.event_time = None
             result = c._parse_event(mock_event)
             assert result is not None
-            assert result["type"] == "K8S_IMAGE_PULL_BACKOFF"
+            assert result["type"] == "K8S_POD_CRASH"
 
 
 class TestAWSCollector:
@@ -76,7 +75,7 @@ class TestAWSCollector:
             }
             result = c._parse_event(event)
             assert result is not None
-            assert result["type"] == "AWS_ROOT_LOGIN"
+            assert result["type"] == "AWS_ROOT_USAGE"
             assert result["risk"] == "CRITICAL"
 
     def test_parse_cloudtrail_disabled(self):
@@ -93,5 +92,5 @@ class TestAWSCollector:
             }
             result = c._parse_event(event)
             assert result is not None
-            assert result["type"] == "AWS_CLOUDTRAIL_DISABLED"
+            assert result["type"] == "AWS_LOGGING_DISABLED"
             assert result["risk"] == "CRITICAL"

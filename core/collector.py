@@ -1,3 +1,4 @@
+from datetime import timezone
 """
 Sentinel AI — Log & Metric Collectors
 Reads SSH auth logs, nginx, syslog, processes, and open ports.
@@ -52,9 +53,9 @@ class LogCollector:
                 match = fail_pattern.search(line)
                 if match:
                     ip = match.group(1)
-                    self.failed_logins[ip].append(datetime.utcnow())
+                    self.failed_logins[ip].append(datetime.now(timezone.utc))
                     # Keep only last 5 min
-                    cutoff = datetime.utcnow() - timedelta(minutes=5)
+                    cutoff = datetime.now(timezone.utc) - timedelta(minutes=5)
                     self.failed_logins[ip] = [
                         t for t in self.failed_logins[ip] if t > cutoff
                     ]

@@ -1,3 +1,4 @@
+from datetime import timezone
 """
 Sentinel AI — Main Agent Loop
 Orchestrates collection, analysis, and alerting.
@@ -57,7 +58,7 @@ class SentinelAgent:
                     threat = await self.analyzer.analyze(event)
                     if threat:
                         threat["score"] = self.scorer.score(threat)
-                        threat["timestamp"] = datetime.utcnow().isoformat()
+                        threat["timestamp"] = datetime.now(timezone.utc).isoformat()
                         self.incidents.append(threat)
 
                         if self._should_alert(threat):

@@ -1,3 +1,4 @@
+from datetime import timezone
 """
 Sentinel AI — Interactive Telegram Bot
 Allows querying Sentinel AI status, getting reports, and banning IPs directly from Telegram.
@@ -93,14 +94,14 @@ class TelegramBot:
 
     def _cmd_status(self) -> str:
         incidents = self._load_incidents()
-        cutoff = datetime.utcnow() - timedelta(hours=24)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
         last_24h = [i for i in incidents if self._after(i.get("timestamp", ""), cutoff)]
         critical = sum(1 for i in last_24h if i.get("risk") == "CRITICAL")
         high = sum(1 for i in last_24h if i.get("risk") == "HIGH")
         return (
             f"🛡️ *Sentinel AI — Status*\n"
             f"💻 Host: `{os.uname().nodename}`\n"
-            f"🕒 Time: `{datetime.utcnow().strftime('%Y-%m-%d %H:%M UTC')}`\n\n"
+            f"🕒 Time: `{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}`\n\n"
             f"📊 *Last 24 hours:*\n"
             f"   🚨 Critical: {critical}\n"
             f"   🔴 High: {high}\n"
@@ -110,7 +111,7 @@ class TelegramBot:
 
     def _cmd_report(self) -> str:
         incidents = self._load_incidents()
-        cutoff = datetime.utcnow() - timedelta(hours=24)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
         last_24h = sorted(
             [i for i in incidents if self._after(i.get("timestamp", ""), cutoff)],
             key=lambda x: x.get("timestamp", ""), reverse=True

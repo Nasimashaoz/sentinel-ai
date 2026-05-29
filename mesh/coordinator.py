@@ -1,3 +1,4 @@
+from datetime import timezone
 """
 Sentinel AI — Mesh Coordinator
 Run ONE coordinator on a central server. All other servers are nodes.
@@ -81,7 +82,7 @@ async def get_nodes(request: web.Request) -> web.Response:
 async def get_summary(request: web.Request) -> web.Response:
     if not _auth(request):
         return web.Response(status=401, text="Unauthorized")
-    cutoff = datetime.utcnow() - timedelta(hours=24)
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
     recent = [t for t in _threats if _after(t.get("timestamp", ""), cutoff)]
     by_server = defaultdict(int)
     by_type = defaultdict(int)

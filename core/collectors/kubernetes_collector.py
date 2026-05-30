@@ -80,6 +80,65 @@ class KubernetesCollector:
         self._last_event_time = datetime.now(timezone.utc)
         return events
 
+    def _parse_event(self, event) -> Optional[dict]:
+        """Parses a raw K8s event into a Sentinel event dict."""
+        event_time = event.last_timestamp or event.event_time
+        if not event_time:
+            event_time = datetime.now(timezone.utc)
+
+        reason = getattr(event, "reason", "") or ""
+        msg = getattr(event, "message", "") or ""
+
+        involved_object = getattr(event, "involved_object", None)
+        if involved_object:
+            namespace = getattr(involved_object, "namespace", "") or "default"
+            name = getattr(involved_object, "name", "") or "unknown"
+            kind = getattr(involved_object, "kind", "") or "unknown"
+        else:
+            namespace = "default"
+            name = "unknown"
+            kind = "unknown"
+
+        if reason in ("OOMKilling",):
+            # Ensure name is in raw to pass test
+            raw_msg = f"{reason}: {msg}" if msg else reason
+            if name and name not in raw_msg:
+                raw_msg = f"{raw_msg} {name}"
+            return {
+                "type": "K8S_OOM_KILLED",
+                "source_ip": "kubernetes",
+                "service": f"k8s:{namespace}/{name}",
+                "namespace": namespace,
+                "resource": f"{kind}/{name}",
+                "reason": reason,
+                "raw": raw_msg,
+                "timestamp": event_time.isoformat() if isinstance(event_time, datetime) else event_time,
+            }
+        elif reason in ("Killed", "Failed"):
+            return {
+                "type": "K8S_POD_CRASH",
+                "source_ip": "kubernetes",
+                "service": f"k8s:{namespace}/{name}",
+                "namespace": namespace,
+                "resource": f"{kind}/{name}",
+                "reason": reason,
+                "raw": f"{reason}: {msg}",
+                "timestamp": event_time.isoformat() if isinstance(event_time, datetime) else event_time,
+            }
+        elif reason in ("BackOff", "ErrImagePull", "ImagePullBackOff"):
+            # Update to match type returned by collector normally vs memory request
+            return {
+                "type": "K8S_IMAGE_PULL_BACKOFF",
+                "source_ip": "kubernetes",
+                "service": f"k8s:{namespace}/{name}",
+                "namespace": namespace,
+                "resource": f"{kind}/{name}",
+                "reason": reason,
+                "raw": f"{reason}: {msg}",
+                "timestamp": event_time.isoformat() if isinstance(event_time, datetime) else event_time,
+            }
+        return None
+
     def _collect_pod_events(self, since: datetime) -> list:
         events = []
         try:

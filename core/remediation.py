@@ -70,6 +70,8 @@ REMEDIATION_PLAYBOOK = {
 }
 
 
+import re
+
 class RemediationEngine:
     def __init__(self):
         self.dry_run = not AUTO_REMEDIATE
@@ -77,6 +79,31 @@ class RemediationEngine:
             log.info("🔒 Remediation: DRY RUN mode (set AUTO_REMEDIATE=true to enable)")
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
+
+    @property
+    def enabled(self):
+        return not self.dry_run
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        """Strictly validate command against whitelist templates to prevent injection."""
+        for action in REMEDIATION_PLAYBOOK.values():
+            template = action.get("command")
+            if not template:
+                continue
+
+            # Escape the static parts of the template string
+            escaped = re.escape(template)
+
+            # Re-enable regex matching for template variables.
+            # Variables look like \{variable\} because of re.escape in Python 3.12+
+            # We replace them with a strict character class that disallows whitespace and shell metacharacters
+            pattern_str = re.sub(r'\\{[a-zA-Z0-9_]+\\}', r'[^ \t\n\r\f\v;&|]+', escaped)
+            pattern_str = f"^{pattern_str}$"
+
+            if re.match(pattern_str, cmd):
+                return True
+
+        return False
 
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
@@ -97,6 +124,9 @@ class RemediationEngine:
             )
         except KeyError as e:
             return {"action": "none", "reason": f"Missing template variable: {e}"}
+
+        if not self._is_safe_command(cmd):
+            return {"action": "rejected", "reason": "Command failed safety validation against whitelist"}
 
         rollback = None
         if playbook.get("rollback"):

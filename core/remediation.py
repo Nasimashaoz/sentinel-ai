@@ -20,6 +20,7 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 import json
+import re
 
 log = logging.getLogger(__name__)
 
@@ -73,10 +74,30 @@ REMEDIATION_PLAYBOOK = {
 class RemediationEngine:
     def __init__(self):
         self.dry_run = not AUTO_REMEDIATE
+        self.enabled = not self.dry_run
         if self.dry_run:
             log.info("🔒 Remediation: DRY RUN mode (set AUTO_REMEDIATE=true to enable)")
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        """Strict whitelist validation of execution commands against REMEDIATION_PLAYBOOK."""
+        for name, config in REMEDIATION_PLAYBOOK.items():
+            if not config.get("command"):
+                continue
+
+            template = config["command"]
+
+            escaped_template = re.escape(template)
+
+            # Convert variables like \{source_ip\} into regex matches
+            regex_str = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \\t\\n\\r\\f\\v;&|$<>`]+', escaped_template)
+
+            # Require exact match
+            regex_str = f"^{regex_str}$"
+            if re.match(regex_str, cmd):
+                return True
+        return False
 
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
@@ -97,6 +118,9 @@ class RemediationEngine:
             )
         except KeyError as e:
             return {"action": "none", "reason": f"Missing template variable: {e}"}
+
+        if not self._is_safe_command(cmd):
+             return {"action": "blocked", "reason": "Command failed safety validation against whitelist playbook"}
 
         rollback = None
         if playbook.get("rollback"):

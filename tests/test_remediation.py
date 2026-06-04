@@ -13,12 +13,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 class TestRemediationSafety:
     def _make_engine(self, tmp_dir, auto=False, critical=False):
-        env = {
-            "AUTO_REMEDIATE": str(auto).lower(),
-            "AUTO_REMEDIATE_CRITICAL": str(critical).lower(),
-        }
-        with patch.dict(os.environ, env):
-            with patch("core.remediation.AUDIT_LOG", Path(tmp_dir) / "audit.jsonl"):
+        with patch("core.remediation.AUDIT_LOG", Path(tmp_dir) / "audit.jsonl"):
+            import core.remediation as cr
+            with patch.object(cr, 'AUTO_REMEDIATE', auto), patch.object(cr, 'AUTO_REMEDIATE_CRITICAL', critical):
                 from core.remediation import RemediationEngine
                 return RemediationEngine()
 

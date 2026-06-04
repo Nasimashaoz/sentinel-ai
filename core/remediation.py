@@ -20,6 +20,7 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 import json
+import re
 
 log = logging.getLogger(__name__)
 
@@ -78,6 +79,32 @@ class RemediationEngine:
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
 
+    @property
+    def enabled(self):
+        return not self.dry_run
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        """Strictly validates if a command perfectly matches a whitelisted template."""
+        for playbook in REMEDIATION_PLAYBOOK.values():
+            if not playbook.get("command"):
+                continue
+
+            template = playbook["command"]
+
+            # Escape static parts of the template
+            regex_str = re.escape(template)
+
+            # Replace escaped template variables with a strict regex catching valid values
+            # Using raw strings to avoid bad escape sequences, matching the specific var names
+            regex_str = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>]+', regex_str)
+
+            # Ensure the command matches the template exactly from start to end
+            pattern = f"^{regex_str}$"
+            if re.match(pattern, cmd):
+                return True
+
+        return False
+
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
         t_type = threat.get("type", "")
@@ -111,7 +138,13 @@ class RemediationEngine:
         safe = playbook.get("safe_for_auto", False)
         critical_ok = AUTO_REMEDIATE_CRITICAL or risk not in ("CRITICAL",)
 
-        if self.dry_run:
+        if not self._is_safe_command(cmd):
+            result = {
+                "action": "blocked",
+                "reason": "Command not whitelisted or contains unsafe characters",
+                "command": cmd
+            }
+        elif self.dry_run:
             result = self._dry_run(cmd, rollback, playbook["description"])
         elif safe and critical_ok:
             result = await self._execute(cmd, rollback, playbook["description"])

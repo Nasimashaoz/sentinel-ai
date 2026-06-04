@@ -98,11 +98,25 @@ class AWSCollector:
         return events
 
     def _parse_event(self, ct_event: dict) -> Optional[dict]:
-        event_name = ct_event.get("EventName", "")
-        username = ct_event.get("Username", "unknown")
-        source_ip = ct_event.get("SourceIPAddress", "unknown")
-        event_time = ct_event.get("EventTime", datetime.now(timezone.utc))
-        resources = [r.get("ResourceName", "") for r in ct_event.get("Resources", [])]
+        event_name = ct_event.get("EventName") or ct_event.get("eventName", "")
+
+        username = ct_event.get("Username") or ct_event.get("userName")
+        user_identity = ct_event.get("userIdentity") or ct_event.get("UserIdentity")
+
+        if not username and isinstance(user_identity, dict):
+            ui_type = user_identity.get("type") or user_identity.get("Type")
+            if ui_type == "Root":
+                username = "root"
+            else:
+                arn = user_identity.get("arn") or user_identity.get("Arn")
+                if arn:
+                    username = arn.split("/")[-1] if "/" in arn else arn
+
+        username = username or "unknown"
+
+        source_ip = ct_event.get("SourceIPAddress") or ct_event.get("sourceIPAddress", "unknown")
+        event_time = ct_event.get("EventTime") or ct_event.get("eventTime", datetime.now(timezone.utc))
+        resources = [r.get("ResourceName") or r.get("resourceName", "") for r in (ct_event.get("Resources") or ct_event.get("resources", []))]
         resource_str = ", ".join(resources) if resources else "N/A"
 
         # Root account usage — always CRITICAL
@@ -122,7 +136,7 @@ class AWSCollector:
         # CloudTrail disabled — attack covering tracks
         if event_name in ("StopLogging", "DeleteTrail"):
             return {
-                "type": "AWS_LOGGING_DISABLED",
+                "type": "AWS_CLOUDTRAIL_DISABLED",
                 "source_ip": source_ip,
                 "service": f"AWS:CloudTrail",
                 "aws_event": event_name,

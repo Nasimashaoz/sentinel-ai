@@ -70,13 +70,37 @@ REMEDIATION_PLAYBOOK = {
 }
 
 
+import re
+from datetime import timezone
+
 class RemediationEngine:
     def __init__(self):
-        self.dry_run = not AUTO_REMEDIATE
+        self.enabled = AUTO_REMEDIATE
+        self.dry_run = not self.enabled
         if self.dry_run:
             log.info("🔒 Remediation: DRY RUN mode (set AUTO_REMEDIATE=true to enable)")
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        """Strictly validate command against whitelist templates."""
+        for name, playbook in REMEDIATION_PLAYBOOK.items():
+            template = playbook.get("command")
+            if not template:
+                continue
+
+            # Escape static parts, replace variables with strict pattern matching
+            regex_str = re.escape(template)
+            # Python 3.12 requires escaping { and } with \\{ and \\} in some contexts
+            # but re.escape(template) handles '{' to '\{', '}' to '\}'.
+            # So we match these escaped variables to substitute them with strict matching rule.
+            regex_str = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>]+', regex_str)
+            # Add strict anchoring
+            regex_str = f"^{regex_str}$"
+
+            if re.match(regex_str, cmd):
+                return True
+        return False
 
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
@@ -97,6 +121,9 @@ class RemediationEngine:
             )
         except KeyError as e:
             return {"action": "none", "reason": f"Missing template variable: {e}"}
+
+        if not self._is_safe_command(cmd):
+            return {"action": "none", "reason": f"Command not found in whitelist: {cmd}"}
 
         rollback = None
         if playbook.get("rollback"):
@@ -156,7 +183,7 @@ class RemediationEngine:
 
     def _audit(self, threat: dict, cmd: str, rollback: str, result: dict):
         entry = {
-            "ts": datetime.utcnow().isoformat(),
+            "ts": datetime.now(timezone.utc).isoformat(),
             "threat_type": threat.get("type"),
             "risk": threat.get("risk"),
             "source_ip": threat.get("source_ip"),

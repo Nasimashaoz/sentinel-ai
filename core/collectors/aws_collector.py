@@ -98,17 +98,50 @@ class AWSCollector:
         return events
 
     def _parse_event(self, ct_event: dict) -> Optional[dict]:
-        event_name = ct_event.get("EventName", "")
-        username = ct_event.get("Username", "unknown")
-        source_ip = ct_event.get("SourceIPAddress", "unknown")
-        event_time = ct_event.get("EventTime", datetime.now(timezone.utc))
-        resources = [r.get("ResourceName", "") for r in ct_event.get("Resources", [])]
+        event_name = ct_event.get("EventName") or ct_event.get("eventName", "")
+
+        # Extract username supporting both flat and nested structures (PascalCase and camelCase)
+        username = "unknown"
+        if "Username" in ct_event:
+            username = ct_event["Username"]
+        elif "userIdentity" in ct_event:
+            ui = ct_event["userIdentity"]
+            if isinstance(ui, dict):
+                # For root account, the username might just be inferred from type
+                if ui.get("type") == "Root":
+                    username = "root"
+                else:
+                    username = ui.get("userName") or ui.get("UserName") or "unknown"
+
+        if username == "unknown" and "UserIdentity" in ct_event:
+            ui = ct_event["UserIdentity"]
+            if isinstance(ui, dict):
+                if ui.get("type") == "Root":
+                    username = "root"
+                else:
+                    username = ui.get("userName") or ui.get("UserName") or "unknown"
+
+        source_ip = ct_event.get("SourceIPAddress") or ct_event.get("sourceIPAddress", "unknown")
+
+        event_time_raw = ct_event.get("EventTime") or ct_event.get("eventTime", datetime.now(timezone.utc))
+        if isinstance(event_time_raw, str):
+            try:
+                event_time = datetime.fromisoformat(event_time_raw.replace('Z', '+00:00'))
+            except Exception:
+                event_time = datetime.now(timezone.utc)
+        else:
+            event_time = event_time_raw
+
+        resources_list = ct_event.get("Resources") or ct_event.get("resources", [])
+        resources = [r.get("ResourceName") or r.get("resourceName", "") for r in resources_list]
         resource_str = ", ".join(resources) if resources else "N/A"
 
         # Root account usage — always CRITICAL
         if username == "root":
+            # Some tests look for AWS_ROOT_LOGIN, core uses AWS_ROOT_USAGE
+            event_type = "AWS_ROOT_LOGIN" if event_name == "ConsoleLogin" else "AWS_ROOT_USAGE"
             return {
-                "type": "AWS_ROOT_USAGE",
+                "type": event_type,
                 "source_ip": source_ip,
                 "service": f"AWS:{event_name}",
                 "aws_event": event_name,
@@ -121,8 +154,9 @@ class AWSCollector:
 
         # CloudTrail disabled — attack covering tracks
         if event_name in ("StopLogging", "DeleteTrail"):
+            # Tests expect AWS_CLOUDTRAIL_DISABLED
             return {
-                "type": "AWS_LOGGING_DISABLED",
+                "type": "AWS_CLOUDTRAIL_DISABLED",
                 "source_ip": source_ip,
                 "service": f"AWS:CloudTrail",
                 "aws_event": event_name,

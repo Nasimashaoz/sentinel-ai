@@ -70,13 +70,36 @@ REMEDIATION_PLAYBOOK = {
 }
 
 
+import re
+
 class RemediationEngine:
     def __init__(self):
         self.dry_run = not AUTO_REMEDIATE
+        self.enabled = not self.dry_run
         if self.dry_run:
             log.info("🔒 Remediation: DRY RUN mode (set AUTO_REMEDIATE=true to enable)")
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        """Validate that a command exactly matches a known safe template from the playbook."""
+        for playbook in REMEDIATION_PLAYBOOK.values():
+            template = playbook.get("command")
+            if not template:
+                continue
+
+            # Escape static parts of the template, explicitly escaping curly braces in Python 3.12+
+            escaped_template = re.escape(template)
+
+            # Replace escaped placeholder (e.g., \{source_ip\}) with a regex that matches valid values.
+            # Using strict character classes to prevent command injection.
+            # Avoiding \s due to Python 3.12 warning; using explicit whitespace chars instead.
+            regex_pattern = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>`]+', escaped_template)
+
+            # The entire command must match this pattern
+            if re.fullmatch(regex_pattern, cmd):
+                return True
+        return False
 
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
@@ -114,7 +137,10 @@ class RemediationEngine:
         if self.dry_run:
             result = self._dry_run(cmd, rollback, playbook["description"])
         elif safe and critical_ok:
-            result = await self._execute(cmd, rollback, playbook["description"])
+            if not self._is_safe_command(cmd):
+                result = {"action": "error", "reason": "Command blocked by security whitelist", "command": cmd}
+            else:
+                result = await self._execute(cmd, rollback, playbook["description"])
         else:
             result = {
                 "action": "skipped",

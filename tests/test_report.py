@@ -4,6 +4,7 @@ Sentinel AI — Tests for ReportGenerator
 
 import sys
 import tempfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -21,13 +22,15 @@ def test_empty_report_html():
 def test_save_incident_and_report():
     with tempfile.TemporaryDirectory() as tmpdir:
         gen = ReportGenerator(data_dir=tmpdir)
+        # Use dynamic recent timestamp so it passes within the 7-day cutoff window
+        recent_ts = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
         gen.save_incident({
             "risk": "HIGH",
             "type": "BRUTE_FORCE",
             "source_ip": "1.2.3.4",
             "service": "SSH",
             "count": 50,
-            "timestamp": "2026-04-13T10:00:00",
+            "timestamp": recent_ts,
             "ai_analysis": "Brute force from known scanner.",
             "remediation": "iptables -A INPUT -s 1.2.3.4 -j DROP",
         })

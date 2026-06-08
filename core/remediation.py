@@ -70,13 +70,34 @@ REMEDIATION_PLAYBOOK = {
 }
 
 
+import re
+
 class RemediationEngine:
     def __init__(self):
         self.dry_run = not AUTO_REMEDIATE
+        self.enabled = not self.dry_run
         if self.dry_run:
             log.info("🔒 Remediation: DRY RUN mode (set AUTO_REMEDIATE=true to enable)")
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        """Validates that a command strictly matches a whitelist template."""
+        for entry in REMEDIATION_PLAYBOOK.values():
+            if not entry.get("command"):
+                continue
+
+            # Create a regex from the template
+            template = entry["command"]
+            escaped = re.escape(template)
+
+            # Replace escaped `{variable}` markers with a strict word-only regex
+            # re.escape makes `{` into `\{` and `}` into `\}` in Python 3.12
+            pattern = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>]+', escaped)
+
+            if re.fullmatch(pattern, cmd):
+                return True
+        return False
 
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
@@ -106,6 +127,10 @@ class RemediationEngine:
                 )
             except Exception:
                 pass
+
+        # Validate command safety
+        if not self._is_safe_command(cmd):
+            return {"action": "rejected", "reason": f"Command failed safety whitelist validation: {cmd}"}
 
         # Safety gate
         safe = playbook.get("safe_for_auto", False)

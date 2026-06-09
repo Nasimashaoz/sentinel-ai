@@ -47,3 +47,7 @@ Issues = "https://github.com/Nasimashaoz/sentinel-ai/issues"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["core*", "alerts*", "dashboard*", "reports*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "strict"
+asyncio_default_fixture_loop_scope = "function"

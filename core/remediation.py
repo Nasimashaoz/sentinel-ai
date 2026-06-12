@@ -73,6 +73,7 @@ REMEDIATION_PLAYBOOK = {
 class RemediationEngine:
     def __init__(self):
         self.dry_run = not AUTO_REMEDIATE
+        self.enabled = not self.dry_run
         if self.dry_run:
             log.info("🔒 Remediation: DRY RUN mode (set AUTO_REMEDIATE=true to enable)")
         else:
@@ -111,6 +112,10 @@ class RemediationEngine:
         safe = playbook.get("safe_for_auto", False)
         critical_ok = AUTO_REMEDIATE_CRITICAL or risk not in ("CRITICAL",)
 
+        # Enforce whitelist strict validation
+        if not self._is_safe_command(cmd):
+            return {"action": "none", "reason": "Command not in whitelist"}
+
         if self.dry_run:
             result = self._dry_run(cmd, rollback, playbook["description"])
         elif safe and critical_ok:
@@ -125,6 +130,27 @@ class RemediationEngine:
 
         self._audit(threat, cmd, rollback, result)
         return result
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        """Strictly validates a command against the playbook templates using regex."""
+        import re
+        for playbook in REMEDIATION_PLAYBOOK.values():
+            template = playbook.get("command")
+            if not template:
+                continue
+
+            # Escape static parts of the template string
+            escaped_template = re.escape(template)
+
+            # Re-enable the matching of the variables correctly.
+            # In Python 3.12, re.escape escapes curly braces. So {var} becomes \\{var\\}
+            regex_str = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>`]+', escaped_template)
+
+            # Ensure it matches the full string precisely
+            pattern = re.compile(f"^{regex_str}$")
+            if pattern.match(cmd):
+                return True
+        return False
 
     def _dry_run(self, cmd: str, rollback: str, description: str) -> dict:
         log.info(f"🔍 DRY RUN — would execute: {cmd}")

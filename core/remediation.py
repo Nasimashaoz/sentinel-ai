@@ -17,7 +17,8 @@ import asyncio
 import logging
 import os
 import subprocess
-from datetime import datetime
+import re
+from datetime import datetime, timezone
 from pathlib import Path
 import json
 
@@ -67,16 +68,56 @@ REMEDIATION_PLAYBOOK = {
         "description": "Alert only — AWS root cannot be auto-blocked",
         "safe_for_auto": False,
     },
+    "K8S_OOM_KILLED": {
+        "command": None,
+        "rollback": None,
+        "description": "Alert only — OOM killed",
+        "safe_for_auto": False,
+    },
+    "K8S_IMAGE_PULL_BACKOFF": {
+        "command": None,
+        "rollback": None,
+        "description": "Alert only — Image pull backoff",
+        "safe_for_auto": False,
+    },
+    "AWS_CLOUDTRAIL_DISABLED": {
+        "command": None,
+        "rollback": None,
+        "description": "Alert only — CloudTrail disabled",
+        "safe_for_auto": False,
+    },
+    "AWS_SUSPICIOUS_API": {
+        "command": None,
+        "rollback": None,
+        "description": "Alert only — Suspicious API call",
+        "safe_for_auto": False,
+    },
 }
 
 
 class RemediationEngine:
     def __init__(self):
         self.dry_run = not AUTO_REMEDIATE
+        self.enabled = AUTO_REMEDIATE
         if self.dry_run:
             log.info("🔒 Remediation: DRY RUN mode (set AUTO_REMEDIATE=true to enable)")
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        """Validate a command against the whitelisted regex templates."""
+        for playbook in REMEDIATION_PLAYBOOK.values():
+            template = playbook.get("command")
+            if not template:
+                continue
+
+            # Escape the template but then replace variables like \{source_ip\} with regex to match values
+            escaped_template = re.escape(template)
+            pattern = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>]+', escaped_template)
+
+            if re.fullmatch(pattern, cmd):
+                return True
+        return False
 
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
@@ -106,6 +147,10 @@ class RemediationEngine:
                 )
             except Exception:
                 pass
+
+        # Verify constructed command strictly against the whitelist patterns
+        if not self._is_safe_command(cmd):
+            return {"action": "none", "reason": "Command failed safety validation against playbook"}
 
         # Safety gate
         safe = playbook.get("safe_for_auto", False)
@@ -156,7 +201,7 @@ class RemediationEngine:
 
     def _audit(self, threat: dict, cmd: str, rollback: str, result: dict):
         entry = {
-            "ts": datetime.utcnow().isoformat(),
+            "ts": datetime.now(timezone.utc).isoformat(),
             "threat_type": threat.get("type"),
             "risk": threat.get("risk"),
             "source_ip": threat.get("source_ip"),

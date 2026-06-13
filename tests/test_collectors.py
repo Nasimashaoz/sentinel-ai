@@ -2,8 +2,11 @@
 Tests for cloud collectors — input parsing and event classification.
 All external API calls are mocked.
 """
+import os
+import sys
+
 import pytest
-import sys, os
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 
@@ -76,7 +79,7 @@ class TestAWSCollector:
             }
             result = c._parse_event(event)
             assert result is not None
-            assert result["type"] == "AWS_ROOT_LOGIN"
+            assert result["type"] == "AWS_ROOT_USAGE"
             assert result["risk"] == "CRITICAL"
 
     def test_parse_cloudtrail_disabled(self):

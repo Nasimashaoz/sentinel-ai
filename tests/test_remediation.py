@@ -2,25 +2,26 @@
 Tests for the auto-remediation engine.
 Verifies dry-run default, whitelist enforcement, audit logging.
 """
-import pytest
-import sys, os
 import json
+import os
+import sys
 import tempfile
 from pathlib import Path
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
+
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 
 class TestRemediationSafety:
     def _make_engine(self, tmp_dir, auto=False, critical=False):
-        env = {
-            "AUTO_REMEDIATE": str(auto).lower(),
-            "AUTO_REMEDIATE_CRITICAL": str(critical).lower(),
-        }
-        with patch.dict(os.environ, env):
-            with patch("core.remediation.AUDIT_LOG", Path(tmp_dir) / "audit.jsonl"):
-                from core.remediation import RemediationEngine
-                return RemediationEngine()
+        from core import remediation
+
+        with patch.object(remediation, "AUTO_REMEDIATE", auto), \
+             patch.object(remediation, "AUTO_REMEDIATE_CRITICAL", critical), \
+             patch.object(remediation, "AUDIT_LOG", Path(tmp_dir) / "audit.jsonl"):
+            return remediation.RemediationEngine()
 
     def test_dry_run_by_default(self, tmp_path):
         engine = self._make_engine(tmp_path, auto=False)

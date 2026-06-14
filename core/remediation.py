@@ -61,6 +61,18 @@ REMEDIATION_PLAYBOOK = {
         "description": "Force delete privileged Kubernetes pod",
         "safe_for_auto": False,
     },
+    "K8S_OOM_KILLED": {
+        "command": None,
+        "rollback": None,
+        "description": "Alert only — Kubernetes pod OOMKilled",
+        "safe_for_auto": False,
+    },
+    "K8S_IMAGE_PULL_BACKOFF": {
+        "command": None,
+        "rollback": None,
+        "description": "Alert only — Kubernetes image pull failed",
+        "safe_for_auto": False,
+    },
     "AWS_ROOT_USAGE": {
         "command": None,  # cannot auto-block AWS root
         "rollback": None,
@@ -73,10 +85,33 @@ REMEDIATION_PLAYBOOK = {
 class RemediationEngine:
     def __init__(self):
         self.dry_run = not AUTO_REMEDIATE
+        self.enabled = not self.dry_run
         if self.dry_run:
             log.info("🔒 Remediation: DRY RUN mode (set AUTO_REMEDIATE=true to enable)")
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        """Validates command against the whitelist (REMEDIATION_PLAYBOOK)."""
+        if not cmd:
+            return True # No command is safe (e.g., alert only)
+
+        import re
+        for key, playbook in REMEDIATION_PLAYBOOK.items():
+            if not playbook.get("command"):
+                continue
+
+            # Escape static parts of the template string
+            template = re.escape(playbook["command"])
+
+            # Allow substituting python formatted variables {source_ip}, {pid}, etc.
+            # We use \\{ and \\} because re.escape escapes { and } in Python 3.12+
+            # with valid command-line argument characters (no shell injection characters)
+            regex = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>]+', template)
+
+            if re.fullmatch(regex, cmd):
+                return True
+        return False
 
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
@@ -84,12 +119,16 @@ class RemediationEngine:
         risk = threat.get("risk", "LOW")
         playbook = REMEDIATION_PLAYBOOK.get(t_type)
 
-        if not playbook or not playbook.get("command"):
+        if not playbook:
             return {"action": "none", "reason": "No playbook for this threat type"}
+
+        cmd = playbook.get("command")
+        if not cmd:
+            return {"action": "alert_only", "reason": playbook.get("description", "Alert only")}
 
         # Build the command
         try:
-            cmd = playbook["command"].format(
+            cmd = cmd.format(
                 source_ip=threat.get("source_ip", ""),
                 pid=threat.get("pid", ""),
                 resource=threat.get("resource", ""),
@@ -111,7 +150,14 @@ class RemediationEngine:
         safe = playbook.get("safe_for_auto", False)
         critical_ok = AUTO_REMEDIATE_CRITICAL or risk not in ("CRITICAL",)
 
-        if self.dry_run:
+        if cmd and not self._is_safe_command(cmd):
+            result = {
+                "action": "skipped",
+                "reason": "Command not in whitelist",
+                "command": cmd,
+                "rollback": rollback,
+            }
+        elif self.dry_run:
             result = self._dry_run(cmd, rollback, playbook["description"])
         elif safe and critical_ok:
             result = await self._execute(cmd, rollback, playbook["description"])
@@ -155,8 +201,9 @@ class RemediationEngine:
             return {"action": "error", "command": cmd, "error": str(e)}
 
     def _audit(self, threat: dict, cmd: str, rollback: str, result: dict):
+        from datetime import timezone
         entry = {
-            "ts": datetime.utcnow().isoformat(),
+            "ts": datetime.now(timezone.utc).isoformat(),
             "threat_type": threat.get("type"),
             "risk": threat.get("risk"),
             "source_ip": threat.get("source_ip"),

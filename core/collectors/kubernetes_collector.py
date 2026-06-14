@@ -80,6 +80,67 @@ class KubernetesCollector:
         self._last_event_time = datetime.now(timezone.utc)
         return events
 
+    def _parse_event(self, event) -> Optional[dict]:
+        """Parse raw Kubernetes event into standardized dict."""
+        reason = event.reason or ""
+        msg = event.message or ""
+        namespace = event.involved_object.namespace or (event.metadata.namespace if hasattr(event.metadata, "namespace") else "default")
+        name = event.involved_object.name or ""
+        kind = event.involved_object.kind or ""
+
+        event_time = event.last_timestamp or event.event_time
+        timestamp = event_time.isoformat() if event_time else datetime.now(timezone.utc).isoformat()
+
+        if reason in ("OOMKilling", "Killed"):
+            return {
+                "type": "K8S_OOM_KILLED",
+                "source_ip": "kubernetes",
+                "service": f"k8s:{namespace}/{name}",
+                "namespace": namespace,
+                "resource": f"{kind}/{name}",
+                "reason": reason,
+                "raw": f"{reason}: {msg}",
+                "timestamp": timestamp,
+            }
+
+        if reason in ("ErrImagePull", "ImagePullBackOff", "BackOff", "Failed") and "image" in msg.lower():
+            return {
+                "type": "K8S_IMAGE_PULL_BACKOFF",
+                "source_ip": "kubernetes",
+                "service": f"k8s:{namespace}/{name}",
+                "namespace": namespace,
+                "resource": f"{kind}/{name}",
+                "reason": reason,
+                "raw": f"{reason}: {msg}",
+                "timestamp": timestamp,
+            }
+
+        # General Pod Crash fallback for BackOff/Failed without "image"
+        if reason in ("BackOff", "Failed"):
+            return {
+                "type": "K8S_POD_CRASH",
+                "source_ip": "kubernetes",
+                "service": f"k8s:{namespace}/{name}",
+                "namespace": namespace,
+                "resource": f"{kind}/{name}",
+                "reason": reason,
+                "raw": f"{reason}: {msg}",
+                "timestamp": timestamp,
+            }
+
+        if reason == "Forbidden":
+            return {
+                "type": "K8S_RBAC_VIOLATION",
+                "source_ip": "kubernetes",
+                "service": f"k8s:{namespace}",
+                "namespace": namespace,
+                "resource": name,
+                "raw": msg,
+                "timestamp": timestamp,
+            }
+
+        return None
+
     def _collect_pod_events(self, since: datetime) -> list:
         events = []
         try:
@@ -98,37 +159,9 @@ class KubernetesCollector:
                 if event_time.replace(tzinfo=timezone.utc) < since:
                     continue
 
-                reason = event.reason or ""
-                msg = event.message or ""
-                namespace = event.metadata.namespace
-                name = event.involved_object.name or ""
-                kind = event.involved_object.kind or ""
-
-                # Pod crash / OOMKilled
-                if reason in ("BackOff", "OOMKilling", "Killed", "Failed"):
-                    events.append({
-                        "type": "K8S_POD_CRASH",
-                        "source_ip": "kubernetes",
-                        "service": f"k8s:{namespace}/{name}",
-                        "namespace": namespace,
-                        "resource": f"{kind}/{name}",
-                        "reason": reason,
-                        "raw": f"{reason}: {msg}",
-                        "timestamp": event_time.isoformat(),
-                    })
-
-                # Image pull failure — possible supply chain attack
-                elif reason in ("ErrImagePull", "ImagePullBackOff"):
-                    events.append({
-                        "type": "K8S_IMAGE_PULL_FAILURE",
-                        "source_ip": "kubernetes",
-                        "service": f"k8s:{namespace}/{name}",
-                        "namespace": namespace,
-                        "resource": f"{kind}/{name}",
-                        "reason": reason,
-                        "raw": f"{reason}: {msg}",
-                        "timestamp": event_time.isoformat(),
-                    })
+                parsed = self._parse_event(event)
+                if parsed:
+                    events.append(parsed)
 
         except Exception as e:
             log.debug(f"K8s pod events error: {e}")
@@ -149,15 +182,9 @@ class KubernetesCollector:
             for event in raw.items:
                 event_time = event.last_timestamp or event.event_time
                 if event_time and event_time.replace(tzinfo=timezone.utc) >= since:
-                    events.append({
-                        "type": "K8S_RBAC_VIOLATION",
-                        "source_ip": "kubernetes",
-                        "service": f"k8s:{event.metadata.namespace}",
-                        "namespace": event.metadata.namespace,
-                        "resource": event.involved_object.name,
-                        "raw": event.message or "",
-                        "timestamp": event_time.isoformat(),
-                    })
+                    parsed = self._parse_event(event)
+                    if parsed:
+                        events.append(parsed)
         except Exception as e:
             log.debug(f"K8s RBAC check error: {e}")
         return events

@@ -20,6 +20,7 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 import json
+import re
 
 log = logging.getLogger(__name__)
 
@@ -72,11 +73,38 @@ REMEDIATION_PLAYBOOK = {
 
 class RemediationEngine:
     def __init__(self):
+        self.enabled = AUTO_REMEDIATE
         self.dry_run = not AUTO_REMEDIATE
         if self.dry_run:
             log.info("🔒 Remediation: DRY RUN mode (set AUTO_REMEDIATE=true to enable)")
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        for playbook in REMEDIATION_PLAYBOOK.values():
+            if not playbook.get("command"):
+                if cmd is None:
+                    return True
+                continue
+
+            template = playbook["command"]
+            # Escape static parts of the template string
+            escaped_template = re.escape(template)
+
+            # Replace escaped format variables (e.g. \{source_ip\}) with a regex that matches valid inputs
+            # Using strict character classes to prevent command injection
+            pattern_str = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>]+', escaped_template)
+
+            # Require exact match from start to finish
+            pattern_str = f"^{pattern_str}$"
+
+            try:
+                if re.match(pattern_str, cmd):
+                    return True
+            except Exception as e:
+                log.error(f"Regex matching error: {e}")
+
+        return False
 
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
@@ -97,6 +125,10 @@ class RemediationEngine:
             )
         except KeyError as e:
             return {"action": "none", "reason": f"Missing template variable: {e}"}
+
+        if not self._is_safe_command(cmd):
+            log.error(f"❌ Rejected non-whitelisted remediation command: {cmd}")
+            return {"action": "none", "reason": "Command rejected by safety whitelist"}
 
         rollback = None
         if playbook.get("rollback"):

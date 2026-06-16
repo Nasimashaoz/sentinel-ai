@@ -17,6 +17,7 @@ import asyncio
 import logging
 import os
 import subprocess
+import re
 from datetime import datetime
 from pathlib import Path
 import json
@@ -78,6 +79,10 @@ class RemediationEngine:
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
 
+    @property
+    def enabled(self):
+        return not self.dry_run
+
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
         t_type = threat.get("type", "")
@@ -111,6 +116,9 @@ class RemediationEngine:
         safe = playbook.get("safe_for_auto", False)
         critical_ok = AUTO_REMEDIATE_CRITICAL or risk not in ("CRITICAL",)
 
+        if playbook.get("command") and not self._is_safe_command(cmd):
+            return {"action": "none", "reason": "Command failed safety validation"}
+
         if self.dry_run:
             result = self._dry_run(cmd, rollback, playbook["description"])
         elif safe and critical_ok:
@@ -125,6 +133,22 @@ class RemediationEngine:
 
         self._audit(threat, cmd, rollback, result)
         return result
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        """Strictly validates a command against the REMEDIATION_PLAYBOOK templates."""
+        for playbook in REMEDIATION_PLAYBOOK.values():
+            template = playbook.get("command")
+            if template is None:
+                continue
+
+            # In Python 3.12+, re.escape escapes curly braces \{ and \}.
+            # We match the escaped braces containing var names and replace with strict param allowed chars
+            escaped_template = re.escape(template)
+            pattern_str = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>]+', escaped_template)
+            pattern = re.compile(f"^{pattern_str}$")
+            if pattern.match(cmd):
+                return True
+        return False
 
     def _dry_run(self, cmd: str, rollback: str, description: str) -> dict:
         log.info(f"🔍 DRY RUN — would execute: {cmd}")

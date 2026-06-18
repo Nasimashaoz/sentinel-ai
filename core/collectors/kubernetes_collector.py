@@ -213,3 +213,48 @@ class KubernetesCollector:
         except Exception as e:
             log.debug(f"K8s privileged pod check error: {e}")
         return events
+
+    def _parse_event(self, event) -> Optional[dict]:
+        """Expose parsing logic for testing and individual event processing."""
+        event_time = event.last_timestamp or getattr(event, 'event_time', None) or datetime.now(timezone.utc)
+
+        reason = getattr(event, 'reason', "")
+        msg = getattr(event, 'message', "")
+
+        namespace = "unknown"
+        name = "unknown"
+        kind = "unknown"
+
+        involved = getattr(event, 'involved_object', None)
+        if involved:
+            name = getattr(involved, 'name', "unknown")
+            namespace = getattr(involved, 'namespace', "unknown")
+            kind = getattr(involved, 'kind', "unknown")
+
+        if hasattr(event, 'metadata') and event.metadata:
+            namespace = getattr(event.metadata, 'namespace', namespace)
+
+        if reason in ("OOMKilling", "Killed", "Failed"):
+            return {
+                "type": "K8S_OOM_KILLED",
+                "source_ip": "kubernetes",
+                "service": f"k8s:{namespace}/{name}",
+                "namespace": namespace,
+                "resource": f"{kind}/{name}",
+                "reason": reason,
+                "raw": f"{reason}: {msg} {name}",
+                "timestamp": event_time.isoformat() if hasattr(event_time, 'isoformat') else str(event_time),
+            }
+        elif reason in ("BackOff", "ErrImagePull", "ImagePullBackOff"):
+            return {
+                "type": "K8S_IMAGE_PULL_BACKOFF",
+                "source_ip": "kubernetes",
+                "service": f"k8s:{namespace}/{name}",
+                "namespace": namespace,
+                "resource": f"{kind}/{name}",
+                "reason": reason,
+                "raw": f"{reason}: {msg}",
+                "timestamp": event_time.isoformat() if hasattr(event_time, 'isoformat') else str(event_time),
+            }
+
+        return None

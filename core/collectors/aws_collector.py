@@ -98,10 +98,19 @@ class AWSCollector:
         return events
 
     def _parse_event(self, ct_event: dict) -> Optional[dict]:
-        event_name = ct_event.get("EventName", "")
-        username = ct_event.get("Username", "unknown")
-        source_ip = ct_event.get("SourceIPAddress", "unknown")
-        event_time = ct_event.get("EventTime", datetime.now(timezone.utc))
+        event_name = ct_event.get("EventName", ct_event.get("eventName", ""))
+        username = ct_event.get("Username", ct_event.get("userName", ""))
+        if not username and "userIdentity" in ct_event and isinstance(ct_event["userIdentity"], dict):
+            if ct_event["userIdentity"].get("type") == "Root":
+                username = "root"
+            else:
+                username = ct_event["userIdentity"].get("userName") or ct_event["userIdentity"].get("arn", "unknown")
+
+        if not username:
+            username = "unknown"
+
+        source_ip = ct_event.get("SourceIPAddress", ct_event.get("sourceIPAddress", "unknown"))
+        event_time = ct_event.get("EventTime", ct_event.get("eventTime", datetime.now(timezone.utc)))
         resources = [r.get("ResourceName", "") for r in ct_event.get("Resources", [])]
         resource_str = ", ".join(resources) if resources else "N/A"
 

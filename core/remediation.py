@@ -61,22 +61,59 @@ REMEDIATION_PLAYBOOK = {
         "description": "Force delete privileged Kubernetes pod",
         "safe_for_auto": False,
     },
-    "AWS_ROOT_USAGE": {
+    "AWS_ROOT_LOGIN": {
         "command": None,  # cannot auto-block AWS root
         "rollback": None,
         "description": "Alert only — AWS root cannot be auto-blocked",
         "safe_for_auto": False,
     },
+    "AWS_CLOUDTRAIL_DISABLED": {
+        "command": None,
+        "rollback": None,
+        "description": "Alert only — CloudTrail logging disabled",
+        "safe_for_auto": False,
+    },
+    "K8S_OOM_KILLED": {
+        "command": None,
+        "rollback": None,
+        "description": "Alert only — Kubernetes pod OOM killed",
+        "safe_for_auto": False,
+    },
+    "K8S_IMAGE_PULL_BACKOFF": {
+        "command": None,
+        "rollback": None,
+        "description": "Alert only — Kubernetes image pull failed",
+        "safe_for_auto": False,
+    },
 }
 
+import re
 
 class RemediationEngine:
     def __init__(self):
         self.dry_run = not AUTO_REMEDIATE
+        self.enabled = not self.dry_run
         if self.dry_run:
             log.info("🔒 Remediation: DRY RUN mode (set AUTO_REMEDIATE=true to enable)")
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        if cmd is None:
+            return True
+
+        for playbook in REMEDIATION_PLAYBOOK.values():
+            template = playbook.get("command")
+            if not template:
+                continue
+
+            # Safely replace '{variables}' with characters avoiding shell injections
+            # Specifically using explicit spaces ' \t\n\r\f\v' instead of \s to prevent Python 3.12 escapes
+            escaped_template = re.escape(template)
+            pattern = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>]+', escaped_template)
+            if re.fullmatch(pattern, cmd):
+                return True
+        return False
 
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
@@ -84,19 +121,24 @@ class RemediationEngine:
         risk = threat.get("risk", "LOW")
         playbook = REMEDIATION_PLAYBOOK.get(t_type)
 
-        if not playbook or not playbook.get("command"):
+        if not playbook or "command" not in playbook:
             return {"action": "none", "reason": "No playbook for this threat type"}
 
         # Build the command
-        try:
-            cmd = playbook["command"].format(
-                source_ip=threat.get("source_ip", ""),
-                pid=threat.get("pid", ""),
-                resource=threat.get("resource", ""),
-                namespace=threat.get("namespace", "default"),
-            )
-        except KeyError as e:
-            return {"action": "none", "reason": f"Missing template variable: {e}"}
+        cmd = None
+        if playbook["command"]:
+            try:
+                cmd = playbook["command"].format(
+                    source_ip=threat.get("source_ip", ""),
+                    pid=threat.get("pid", ""),
+                    resource=threat.get("resource", ""),
+                    namespace=threat.get("namespace", "default"),
+                )
+            except KeyError as e:
+                return {"action": "none", "reason": f"Missing template variable: {e}"}
+
+        if cmd and not self._is_safe_command(cmd):
+            return {"action": "rejected", "reason": "Command not in whitelist", "command": cmd}
 
         rollback = None
         if playbook.get("rollback"):
@@ -113,12 +155,12 @@ class RemediationEngine:
 
         if self.dry_run:
             result = self._dry_run(cmd, rollback, playbook["description"])
-        elif safe and critical_ok:
+        elif safe and critical_ok and cmd:
             result = await self._execute(cmd, rollback, playbook["description"])
         else:
             result = {
                 "action": "skipped",
-                "reason": f"Manual approval required (safe={safe}, risk={risk})",
+                "reason": f"Manual approval required (safe={safe}, risk={risk}) or no command to run",
                 "command": cmd,
                 "rollback": rollback,
             }

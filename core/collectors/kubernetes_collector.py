@@ -80,6 +80,54 @@ class KubernetesCollector:
         self._last_event_time = datetime.now(timezone.utc)
         return events
 
+    def _parse_event(self, event) -> Optional[dict]:
+        event_time = event.last_timestamp or event.event_time
+        if not event_time:
+            event_time = datetime.now(timezone.utc)
+
+        reason = event.reason or ""
+        msg = event.message or ""
+        namespace = event.metadata.namespace
+        name = event.involved_object.name or ""
+        kind = event.involved_object.kind or ""
+
+        # Pod crash / OOMKilled
+        if reason in ("OOMKilling",):
+            return {
+                "type": "K8S_OOM_KILLED",
+                "source_ip": "kubernetes",
+                "service": f"k8s:{namespace}/{name}",
+                "namespace": namespace,
+                "resource": f"{kind}/{name}",
+                "reason": reason,
+                "raw": f"{reason}: {msg} pod: {name}",
+                "timestamp": event_time.isoformat() if hasattr(event_time, 'isoformat') else str(event_time),
+            }
+        elif reason in ("BackOff", "Killed", "Failed", "ErrImagePull", "ImagePullBackOff"):
+            if "pulling image" in msg.lower() or "imagepull" in reason.lower():
+                return {
+                    "type": "K8S_IMAGE_PULL_BACKOFF",
+                    "source_ip": "kubernetes",
+                    "service": f"k8s:{namespace}/{name}",
+                    "namespace": namespace,
+                    "resource": f"{kind}/{name}",
+                    "reason": reason,
+                    "raw": f"{reason}: {msg}",
+                    "timestamp": event_time.isoformat() if hasattr(event_time, 'isoformat') else str(event_time),
+                }
+            else:
+                return {
+                    "type": "K8S_POD_CRASH",
+                    "source_ip": "kubernetes",
+                    "service": f"k8s:{namespace}/{name}",
+                    "namespace": namespace,
+                    "resource": f"{kind}/{name}",
+                    "reason": reason,
+                    "raw": f"{reason}: {msg}",
+                    "timestamp": event_time.isoformat() if hasattr(event_time, 'isoformat') else str(event_time),
+                }
+        return None
+
     def _collect_pod_events(self, since: datetime) -> list:
         events = []
         try:

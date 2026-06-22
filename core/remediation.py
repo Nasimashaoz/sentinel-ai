@@ -70,13 +70,27 @@ REMEDIATION_PLAYBOOK = {
 }
 
 
+import re
+
 class RemediationEngine:
     def __init__(self):
         self.dry_run = not AUTO_REMEDIATE
+        self.enabled = AUTO_REMEDIATE
         if self.dry_run:
             log.info("🔒 Remediation: DRY RUN mode (set AUTO_REMEDIATE=true to enable)")
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        for t_type, playbook in REMEDIATION_PLAYBOOK.items():
+            template = playbook.get("command")
+            if template is None:
+                continue
+            pattern = re.escape(template)
+            pattern = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>]+', pattern)
+            if re.fullmatch(pattern, cmd):
+                return True
+        return False
 
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
@@ -110,6 +124,9 @@ class RemediationEngine:
         # Safety gate
         safe = playbook.get("safe_for_auto", False)
         critical_ok = AUTO_REMEDIATE_CRITICAL or risk not in ("CRITICAL",)
+
+        if cmd is not None and not self._is_safe_command(cmd):
+            return {"action": "rejected", "reason": "Command not in whitelist or invalid syntax"}
 
         if self.dry_run:
             result = self._dry_run(cmd, rollback, playbook["description"])

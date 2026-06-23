@@ -73,6 +73,7 @@ REMEDIATION_PLAYBOOK = {
 class RemediationEngine:
     def __init__(self):
         self.dry_run = not AUTO_REMEDIATE
+        self.enabled = AUTO_REMEDIATE
         if self.dry_run:
             log.info("🔒 Remediation: DRY RUN mode (set AUTO_REMEDIATE=true to enable)")
         else:
@@ -97,6 +98,9 @@ class RemediationEngine:
             )
         except KeyError as e:
             return {"action": "none", "reason": f"Missing template variable: {e}"}
+
+        if cmd is not None and not self._is_safe_command(cmd):
+            return {"action": "none", "reason": f"Command not safe: {cmd}"}
 
         rollback = None
         if playbook.get("rollback"):
@@ -153,6 +157,25 @@ class RemediationEngine:
         except Exception as e:
             log.error(f"Remediation execution error: {e}")
             return {"action": "error", "command": cmd, "error": str(e)}
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        if not cmd:
+            return False
+
+        import re
+        for playbook in REMEDIATION_PLAYBOOK.values():
+            template = playbook.get("command")
+            if not template:
+                continue
+
+            # Escape the static parts and allow strict character classes for variables
+            escaped_template = re.escape(template)
+            pattern = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>]+', escaped_template)
+
+            if re.fullmatch(pattern, cmd):
+                return True
+
+        return False
 
     def _audit(self, threat: dict, cmd: str, rollback: str, result: dict):
         entry = {

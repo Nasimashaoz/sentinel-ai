@@ -17,7 +17,8 @@ import asyncio
 import logging
 import os
 import subprocess
-from datetime import datetime
+import re
+from datetime import datetime, timezone
 from pathlib import Path
 import json
 
@@ -71,12 +72,37 @@ REMEDIATION_PLAYBOOK = {
 
 
 class RemediationEngine:
+    @property
+    def enabled(self):
+        return not self.dry_run
+
     def __init__(self):
         self.dry_run = not AUTO_REMEDIATE
         if self.dry_run:
             log.info("🔒 Remediation: DRY RUN mode (set AUTO_REMEDIATE=true to enable)")
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        if cmd is None:
+            return True
+
+        for threat_type, playbook in REMEDIATION_PLAYBOOK.items():
+            template = playbook.get("command")
+            if template is None:
+                continue
+
+            # Escape the template but make variables matched by regex
+            regex_str = re.escape(template)
+            # Replaces \{variable\} with a strict character class
+            regex_str = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>]+', regex_str)
+            # Add start and end anchors
+            regex_str = f"^{regex_str}$"
+
+            if re.match(regex_str, cmd):
+                return True
+
+        return False
 
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
@@ -106,6 +132,12 @@ class RemediationEngine:
                 )
             except Exception:
                 pass
+
+        if cmd is not None and not self._is_safe_command(cmd):
+            return {"action": "none", "reason": "Command not safely whitelisted"}
+
+        if rollback is not None and not self._is_safe_command(rollback):
+            return {"action": "none", "reason": "Rollback not safely whitelisted"}
 
         # Safety gate
         safe = playbook.get("safe_for_auto", False)
@@ -156,7 +188,7 @@ class RemediationEngine:
 
     def _audit(self, threat: dict, cmd: str, rollback: str, result: dict):
         entry = {
-            "ts": datetime.utcnow().isoformat(),
+            "ts": datetime.now(timezone.utc).isoformat(),
             "threat_type": threat.get("type"),
             "risk": threat.get("risk"),
             "source_ip": threat.get("source_ip"),

@@ -61,7 +61,7 @@ REMEDIATION_PLAYBOOK = {
         "description": "Force delete privileged Kubernetes pod",
         "safe_for_auto": False,
     },
-    "AWS_ROOT_USAGE": {
+    "AWS_ROOT_LOGIN": {
         "command": None,  # cannot auto-block AWS root
         "rollback": None,
         "description": "Alert only — AWS root cannot be auto-blocked",
@@ -72,6 +72,7 @@ REMEDIATION_PLAYBOOK = {
 
 class RemediationEngine:
     def __init__(self):
+        self.enabled = AUTO_REMEDIATE
         self.dry_run = not AUTO_REMEDIATE
         if self.dry_run:
             log.info("🔒 Remediation: DRY RUN mode (set AUTO_REMEDIATE=true to enable)")
@@ -111,6 +112,9 @@ class RemediationEngine:
         safe = playbook.get("safe_for_auto", False)
         critical_ok = AUTO_REMEDIATE_CRITICAL or risk not in ("CRITICAL",)
 
+        if cmd is not None and not self._is_safe_command(cmd):
+            return {"action": "error", "reason": "Command validation failed"}
+
         if self.dry_run:
             result = self._dry_run(cmd, rollback, playbook["description"])
         elif safe and critical_ok:
@@ -125,6 +129,17 @@ class RemediationEngine:
 
         self._audit(threat, cmd, rollback, result)
         return result
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        import re
+        for playbook in REMEDIATION_PLAYBOOK.values():
+            if not playbook.get("command"):
+                continue
+            template = re.escape(playbook["command"])
+            regex_str = "^" + re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>]+', template) + "$"
+            if re.match(regex_str, cmd):
+                return True
+        return False
 
     def _dry_run(self, cmd: str, rollback: str, description: str) -> dict:
         log.info(f"🔍 DRY RUN — would execute: {cmd}")

@@ -20,6 +20,7 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 import json
+import re
 
 log = logging.getLogger(__name__)
 
@@ -73,10 +74,34 @@ REMEDIATION_PLAYBOOK = {
 class RemediationEngine:
     def __init__(self):
         self.dry_run = not AUTO_REMEDIATE
+        self.enabled = not self.dry_run
         if self.dry_run:
             log.info("🔒 Remediation: DRY RUN mode (set AUTO_REMEDIATE=true to enable)")
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        if cmd is None:
+            return True
+        for key, playbook in REMEDIATION_PLAYBOOK.items():
+            template = playbook.get("command")
+            if template is None:
+                continue
+
+            # Escape the template string to safely use it in regex matching
+            escaped_template = re.escape(template)
+
+            # In Python 3.12+, re.escape escapes curly braces: \{ and \}.
+            # We replace occurrences of \{variable_name\} with a regex that matches
+            # valid, non-whitespace argument characters (prevents command injection via ;, &, |, etc.)
+            pattern_str = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>]+', escaped_template)
+
+            # Add start and end anchors to match the whole command
+            pattern = re.compile(f'^{pattern_str}$')
+
+            if pattern.match(cmd):
+                return True
+        return False
 
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
@@ -84,24 +109,34 @@ class RemediationEngine:
         risk = threat.get("risk", "LOW")
         playbook = REMEDIATION_PLAYBOOK.get(t_type)
 
-        if not playbook or not playbook.get("command"):
+        # For threat types without commands, don't immediately return
+        if not playbook:
             return {"action": "none", "reason": "No playbook for this threat type"}
 
+        template = playbook.get("command")
+
         # Build the command
-        try:
-            cmd = playbook["command"].format(
-                source_ip=threat.get("source_ip", ""),
-                pid=threat.get("pid", ""),
-                resource=threat.get("resource", ""),
-                namespace=threat.get("namespace", "default"),
-            )
-        except KeyError as e:
-            return {"action": "none", "reason": f"Missing template variable: {e}"}
+        cmd = None
+        if template is not None:
+            try:
+                cmd = template.format(
+                    source_ip=threat.get("source_ip", ""),
+                    pid=threat.get("pid", ""),
+                    resource=threat.get("resource", ""),
+                    namespace=threat.get("namespace", "default"),
+                )
+            except KeyError as e:
+                return {"action": "none", "reason": f"Missing template variable: {e}"}
+
+        # Safety validation via whitelist regex matching
+        if cmd is not None and not self._is_safe_command(cmd):
+            return {"action": "skipped", "reason": "Command not in whitelist or invalid syntax", "command": cmd}
 
         rollback = None
-        if playbook.get("rollback"):
+        rollback_template = playbook.get("rollback")
+        if rollback_template is not None:
             try:
-                rollback = playbook["rollback"].format(
+                rollback = rollback_template.format(
                     source_ip=threat.get("source_ip", ""),
                 )
             except Exception:
@@ -111,7 +146,9 @@ class RemediationEngine:
         safe = playbook.get("safe_for_auto", False)
         critical_ok = AUTO_REMEDIATE_CRITICAL or risk not in ("CRITICAL",)
 
-        if self.dry_run:
+        if cmd is None:
+            result = {"action": "none", "reason": playbook.get("description", "Alert only")}
+        elif self.dry_run:
             result = self._dry_run(cmd, rollback, playbook["description"])
         elif safe and critical_ok:
             result = await self._execute(cmd, rollback, playbook["description"])

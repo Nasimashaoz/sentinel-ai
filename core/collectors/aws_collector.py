@@ -98,17 +98,33 @@ class AWSCollector:
         return events
 
     def _parse_event(self, ct_event: dict) -> Optional[dict]:
-        event_name = ct_event.get("EventName", "")
-        username = ct_event.get("Username", "unknown")
-        source_ip = ct_event.get("SourceIPAddress", "unknown")
-        event_time = ct_event.get("EventTime", datetime.now(timezone.utc))
-        resources = [r.get("ResourceName", "") for r in ct_event.get("Resources", [])]
+        event_name = ct_event.get("EventName") or ct_event.get("eventName", "")
+
+        # Handle user identity which may be flat or nested
+        user_identity = ct_event.get("userIdentity") or ct_event.get("UserIdentity", {})
+        if isinstance(user_identity, dict):
+            # Try to get nested username first
+            username = user_identity.get("userName") or user_identity.get("UserName")
+            # If not found but type is Root, set explicitly
+            if not username and (user_identity.get("type") == "Root" or user_identity.get("Type") == "Root"):
+                username = "root"
+        else:
+            username = None
+
+        if not username:
+            username = ct_event.get("Username") or ct_event.get("userName", "unknown")
+
+        source_ip = ct_event.get("SourceIPAddress") or ct_event.get("sourceIPAddress", "unknown")
+        event_time = ct_event.get("EventTime") or ct_event.get("eventTime", datetime.now(timezone.utc))
+
+        resources_list = ct_event.get("Resources") or ct_event.get("resources", [])
+        resources = [r.get("ResourceName", r.get("resourceName", "")) for r in resources_list]
         resource_str = ", ".join(resources) if resources else "N/A"
 
         # Root account usage — always CRITICAL
-        if username == "root":
+        if username == "root" or (isinstance(user_identity, dict) and user_identity.get("type") == "Root"):
             return {
-                "type": "AWS_ROOT_USAGE",
+                "type": "AWS_ROOT_LOGIN",
                 "source_ip": source_ip,
                 "service": f"AWS:{event_name}",
                 "aws_event": event_name,
@@ -122,7 +138,7 @@ class AWSCollector:
         # CloudTrail disabled — attack covering tracks
         if event_name in ("StopLogging", "DeleteTrail"):
             return {
-                "type": "AWS_LOGGING_DISABLED",
+                "type": "AWS_CLOUDTRAIL_DISABLED",
                 "source_ip": source_ip,
                 "service": f"AWS:CloudTrail",
                 "aws_event": event_name,

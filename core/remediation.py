@@ -17,6 +17,7 @@ import asyncio
 import logging
 import os
 import subprocess
+import re
 from datetime import datetime
 from pathlib import Path
 import json
@@ -78,6 +79,23 @@ class RemediationEngine:
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
 
+    def _is_safe_command(self, cmd: str) -> bool:
+        if cmd is None:
+            return False
+
+        for playbook in REMEDIATION_PLAYBOOK.values():
+            template = playbook.get("command")
+            if not template:
+                continue
+
+            escaped_template = re.escape(template)
+            pattern = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>]+', escaped_template)
+
+            if re.fullmatch(pattern, cmd):
+                return True
+
+        return False
+
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
         t_type = threat.get("type", "")
@@ -110,6 +128,9 @@ class RemediationEngine:
         # Safety gate
         safe = playbook.get("safe_for_auto", False)
         critical_ok = AUTO_REMEDIATE_CRITICAL or risk not in ("CRITICAL",)
+
+        if cmd is not None and not self._is_safe_command(cmd):
+            return {"action": "error", "reason": f"Command not found in whitelist playbook: {cmd}"}
 
         if self.dry_run:
             result = self._dry_run(cmd, rollback, playbook["description"])

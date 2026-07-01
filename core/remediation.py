@@ -73,6 +73,7 @@ REMEDIATION_PLAYBOOK = {
 class RemediationEngine:
     def __init__(self):
         self.dry_run = not AUTO_REMEDIATE
+        self.enabled = AUTO_REMEDIATE
         if self.dry_run:
             log.info("🔒 Remediation: DRY RUN mode (set AUTO_REMEDIATE=true to enable)")
         else:
@@ -111,7 +112,14 @@ class RemediationEngine:
         safe = playbook.get("safe_for_auto", False)
         critical_ok = AUTO_REMEDIATE_CRITICAL or risk not in ("CRITICAL",)
 
-        if self.dry_run:
+        if cmd is not None and not self._is_safe_command(cmd):
+            result = {
+                "action": "skipped",
+                "reason": "Command rejected by safety whitelist",
+                "command": cmd,
+                "rollback": rollback,
+            }
+        elif self.dry_run:
             result = self._dry_run(cmd, rollback, playbook["description"])
         elif safe and critical_ok:
             result = await self._execute(cmd, rollback, playbook["description"])
@@ -125,6 +133,25 @@ class RemediationEngine:
 
         self._audit(threat, cmd, rollback, result)
         return result
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        """Validate the command against the whitelisted playbook templates."""
+        import re
+        for playbook in REMEDIATION_PLAYBOOK.values():
+            template = playbook.get("command")
+            if template is None:
+                continue
+
+            # Escape the static parts of the template string
+            escaped_template = re.escape(template)
+
+            # Replace escaped variable placeholders (e.g., \{source_ip\}) with strict character class
+            # The character class [^ \t\n\r\f\v;&|$<>] prevents whitespace and shell metacharacters
+            pattern = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>]+', escaped_template)
+
+            if re.fullmatch(pattern, cmd):
+                return True
+        return False
 
     def _dry_run(self, cmd: str, rollback: str, description: str) -> dict:
         log.info(f"🔍 DRY RUN — would execute: {cmd}")

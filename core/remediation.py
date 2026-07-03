@@ -16,6 +16,7 @@ Dry run (default): AUTO_REMEDIATE=false  (logs actions without executing)
 import asyncio
 import logging
 import os
+import re
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -72,7 +73,8 @@ REMEDIATION_PLAYBOOK = {
 
 class RemediationEngine:
     def __init__(self):
-        self.dry_run = not AUTO_REMEDIATE
+        self.enabled = AUTO_REMEDIATE
+        self.dry_run = not self.enabled
         if self.dry_run:
             log.info("🔒 Remediation: DRY RUN mode (set AUTO_REMEDIATE=true to enable)")
         else:
@@ -125,6 +127,19 @@ class RemediationEngine:
 
         self._audit(threat, cmd, rollback, result)
         return result
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        if cmd is None:
+            return True
+        for playbook in REMEDIATION_PLAYBOOK.values():
+            if not playbook.get("command"):
+                continue
+            template = playbook["command"]
+            pattern = re.escape(template)
+            pattern = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>]+', pattern)
+            if re.fullmatch(pattern, cmd):
+                return True
+        return False
 
     def _dry_run(self, cmd: str, rollback: str, description: str) -> dict:
         log.info(f"🔍 DRY RUN — would execute: {cmd}")

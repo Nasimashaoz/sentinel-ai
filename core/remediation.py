@@ -20,6 +20,7 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 import json
+import re
 
 log = logging.getLogger(__name__)
 
@@ -73,10 +74,30 @@ REMEDIATION_PLAYBOOK = {
 class RemediationEngine:
     def __init__(self):
         self.dry_run = not AUTO_REMEDIATE
+        self.enabled = AUTO_REMEDIATE
         if self.dry_run:
             log.info("🔒 Remediation: DRY RUN mode (set AUTO_REMEDIATE=true to enable)")
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        """Validate a command dynamically against REMEDIATION_PLAYBOOK templates."""
+        for t_type, playbook in REMEDIATION_PLAYBOOK.items():
+            template = playbook.get("command")
+            if not template:
+                continue
+
+            # Escape the static string
+            escaped = re.escape(template)
+
+            # Replace escaped template variables like \{source_ip\} with regex capturing any non-command-injection chars
+            pattern_str = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>`]+', escaped)
+
+            # Require exact match
+            if re.match(f"^{pattern_str}$", cmd):
+                return True
+
+        return False
 
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
@@ -106,6 +127,10 @@ class RemediationEngine:
                 )
             except Exception:
                 pass
+
+        # Validate command against whitelist dynamically
+        if cmd is not None and not self._is_safe_command(cmd):
+            return {"action": "rejected", "reason": "Command not in whitelist"}
 
         # Safety gate
         safe = playbook.get("safe_for_auto", False)

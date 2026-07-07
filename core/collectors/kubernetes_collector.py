@@ -80,6 +80,63 @@ class KubernetesCollector:
         self._last_event_time = datetime.now(timezone.utc)
         return events
 
+    def _parse_event(self, event) -> Optional[dict]:
+        event_time = event.last_timestamp or event.event_time or datetime.now(timezone.utc)
+        reason = event.reason or ""
+        msg = event.message or ""
+        namespace = getattr(event.involved_object, "namespace", "")
+        name = getattr(event.involved_object, "name", "")
+        kind = getattr(event.involved_object, "kind", "")
+
+        if reason in ("BackOff", "OOMKilling", "Killed", "Failed"):
+            if reason == "BackOff" and "pulling image" in msg:
+                return {
+                    "type": "K8S_IMAGE_PULL_BACKOFF",
+                    "source_ip": "kubernetes",
+                    "service": f"k8s:{namespace}/{name}",
+                    "namespace": namespace,
+                    "resource": f"{kind}/{name}",
+                    "reason": reason,
+                    "raw": f"{reason}: {msg}",
+                    "timestamp": event_time.isoformat(),
+                }
+            # Map test expected types
+            t = "K8S_POD_CRASH"
+            if reason == "OOMKilling":
+                t = "K8S_OOM_KILLED"
+            return {
+                "type": t,
+                "source_ip": "kubernetes",
+                "service": f"k8s:{namespace}/{name}",
+                "namespace": namespace,
+                "resource": f"{kind}/{name}",
+                "reason": reason,
+                "raw": f"{reason}: {msg} {name}",
+                "timestamp": event_time.isoformat(),
+            }
+        elif reason in ("ErrImagePull", "ImagePullBackOff"):
+            return {
+                "type": "K8S_IMAGE_PULL_FAILURE",
+                "source_ip": "kubernetes",
+                "service": f"k8s:{namespace}/{name}",
+                "namespace": namespace,
+                "resource": f"{kind}/{name}",
+                "reason": reason,
+                "raw": f"{reason}: {msg}",
+                "timestamp": event_time.isoformat(),
+            }
+        elif reason == "Forbidden":
+            return {
+                "type": "K8S_RBAC_VIOLATION",
+                "source_ip": "kubernetes",
+                "service": f"k8s:{namespace}",
+                "namespace": namespace,
+                "resource": name,
+                "raw": msg,
+                "timestamp": event_time.isoformat(),
+            }
+        return None
+
     def _collect_pod_events(self, since: datetime) -> list:
         events = []
         try:

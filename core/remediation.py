@@ -20,6 +20,7 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 import json
+import re
 
 log = logging.getLogger(__name__)
 
@@ -78,13 +79,37 @@ class RemediationEngine:
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
 
+    def _is_safe_command(self, cmd: str) -> bool:
+        """Validates command against the whitelist using exact pattern matching."""
+        for playbook in REMEDIATION_PLAYBOOK.values():
+            if not playbook.get("command"):
+                continue
+
+            # Escape the static template string first
+            template = re.escape(playbook["command"])
+
+            # Replace escaped placeholders (e.g., \{source_ip\}) with strict regex
+            # [^ \t\n\r\f\v;&|$<>\`]+ ensures no command injection characters
+            pattern = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>`]+', template)
+
+            # Exact match required from start to end
+            if re.fullmatch(pattern, cmd):
+                return True
+
+        # If no command matched, maybe it's a playbook with command: None (alert only)
+        # However, since this checks commands, if they pass a command that doesn't match any template, it is unsafe.
+        return False
+
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
         t_type = threat.get("type", "")
         risk = threat.get("risk", "LOW")
         playbook = REMEDIATION_PLAYBOOK.get(t_type)
 
-        if not playbook or not playbook.get("command"):
+        if not playbook:
+            return {"action": "none", "reason": "No playbook for this threat type"}
+
+        if not playbook.get("command"):
             return {"action": "none", "reason": "No playbook for this threat type"}
 
         # Build the command
@@ -110,6 +135,9 @@ class RemediationEngine:
         # Safety gate
         safe = playbook.get("safe_for_auto", False)
         critical_ok = AUTO_REMEDIATE_CRITICAL or risk not in ("CRITICAL",)
+
+        if cmd is not None and not self._is_safe_command(cmd):
+            return {"action": "none", "reason": "Command not whitelisted"}
 
         if self.dry_run:
             result = self._dry_run(cmd, rollback, playbook["description"])

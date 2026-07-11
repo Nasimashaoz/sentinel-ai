@@ -99,14 +99,35 @@ class AWSCollector:
 
     def _parse_event(self, ct_event: dict) -> Optional[dict]:
         event_name = ct_event.get("EventName", "")
-        username = ct_event.get("Username", "unknown")
-        source_ip = ct_event.get("SourceIPAddress", "unknown")
-        event_time = ct_event.get("EventTime", datetime.now(timezone.utc))
-        resources = [r.get("ResourceName", "") for r in ct_event.get("Resources", [])]
+
+        # AWS can have eventName or EventName, Username or userIdentity.userName, etc.
+        # Fallback to alternative keys if needed
+        if not event_name:
+            event_name = ct_event.get("eventName", "")
+
+        username = ct_event.get("Username", "")
+        if not username:
+            user_identity = ct_event.get("userIdentity", {})
+            if isinstance(user_identity, dict):
+                username = user_identity.get("userName") or user_identity.get("type", "unknown")
+            else:
+                username = "unknown"
+
+        source_ip = ct_event.get("SourceIPAddress", "")
+        if not source_ip:
+            source_ip = ct_event.get("sourceIPAddress", "unknown")
+        event_time = ct_event.get("EventTime", None)
+        if not event_time:
+            event_time = ct_event.get("eventTime", datetime.now(timezone.utc))
+
+        resources_list = ct_event.get("Resources", [])
+        if not resources_list:
+            resources_list = ct_event.get("resources", [])
+        resources = [r.get("ResourceName", "") or r.get("resourceName", "") for r in resources_list]
         resource_str = ", ".join(resources) if resources else "N/A"
 
         # Root account usage — always CRITICAL
-        if username == "root":
+        if username.lower() == "root":
             return {
                 "type": "AWS_ROOT_USAGE",
                 "source_ip": source_ip,

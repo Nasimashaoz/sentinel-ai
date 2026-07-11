@@ -20,6 +20,7 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 import json
+import re
 
 log = logging.getLogger(__name__)
 
@@ -78,6 +79,30 @@ class RemediationEngine:
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
 
+    def _is_safe_command(self, cmd: str) -> bool:
+        """Validates command against the playbook whitelist using regex."""
+        if not cmd:
+            return True # None is safe (alert only)
+
+        for threat_type, playbook in REMEDIATION_PLAYBOOK.items():
+            template = playbook.get("command")
+            if not template:
+                continue
+
+            # Escape static parts, but keep variable placeholders {var_name}
+            escaped = re.escape(template)
+
+            # Replace escaped variable placeholders (e.g., \{source_ip\}) with safe regex
+            # Safe character class explicitly excludes spaces, shell meta-characters and backticks
+            safe_var_regex = r'[^ \t\n\r\f\v;&|$<>`]+'
+            pattern = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', safe_var_regex, escaped)
+
+            # Exact match from start to end
+            if re.fullmatch(pattern, cmd):
+                return True
+
+        return False
+
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
         t_type = threat.get("type", "")
@@ -94,9 +119,12 @@ class RemediationEngine:
                 pid=threat.get("pid", ""),
                 resource=threat.get("resource", ""),
                 namespace=threat.get("namespace", "default"),
-            )
+            ) if playbook.get("command") else None
         except KeyError as e:
             return {"action": "none", "reason": f"Missing template variable: {e}"}
+
+        if cmd is not None and not self._is_safe_command(cmd):
+            return {"action": "rejected", "reason": "Command not in whitelist or contains unsafe characters"}
 
         rollback = None
         if playbook.get("rollback"):

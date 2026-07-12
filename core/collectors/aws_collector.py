@@ -98,10 +98,25 @@ class AWSCollector:
         return events
 
     def _parse_event(self, ct_event: dict) -> Optional[dict]:
-        event_name = ct_event.get("EventName", "")
-        username = ct_event.get("Username", "unknown")
-        source_ip = ct_event.get("SourceIPAddress", "unknown")
-        event_time = ct_event.get("EventTime", datetime.now(timezone.utc))
+        event_name = ct_event.get("EventName") or ct_event.get("eventName", "")
+
+        # Check both Username and nested userName in userIdentity
+        username = ct_event.get("Username")
+        if not username:
+            user_identity = ct_event.get("userIdentity", {})
+            username = user_identity.get("userName", user_identity.get("type", "unknown"))
+            # Specifically handle extracting Username when it exists inside userIdentity
+            # like in root account mock objects
+            if user_identity.get("type") == "Root" and "arn" in user_identity:
+                arn = user_identity.get("arn", "")
+                if ":root" in arn:
+                    username = "root"
+
+        if username == "unknown" and ct_event.get("userIdentity", {}).get("type") == "Root":
+            username = "root"
+
+        source_ip = ct_event.get("SourceIPAddress") or ct_event.get("sourceIPAddress", "unknown")
+        event_time = ct_event.get("EventTime") or ct_event.get("eventTime", datetime.now(timezone.utc))
         resources = [r.get("ResourceName", "") for r in ct_event.get("Resources", [])]
         resource_str = ", ".join(resources) if resources else "N/A"
 

@@ -17,6 +17,7 @@ import asyncio
 import logging
 import os
 import subprocess
+import re
 from datetime import datetime
 from pathlib import Path
 import json
@@ -72,11 +73,31 @@ REMEDIATION_PLAYBOOK = {
 
 class RemediationEngine:
     def __init__(self):
-        self.dry_run = not AUTO_REMEDIATE
+        self.enabled = AUTO_REMEDIATE
+        self.dry_run = not self.enabled
         if self.dry_run:
             log.info("🔒 Remediation: DRY RUN mode (set AUTO_REMEDIATE=true to enable)")
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        if cmd is None:
+            return True
+
+        for playbook in REMEDIATION_PLAYBOOK.values():
+            p_cmd = playbook.get("command")
+            if not p_cmd:
+                continue
+
+            escaped_p_cmd = re.escape(p_cmd)
+            # Match variables with specifically excluded characters
+            regex_str = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>`]+', escaped_p_cmd)
+            # Ensure it matches the whole command
+            regex = re.compile(f"^{regex_str}$")
+            if regex.match(cmd):
+                return True
+
+        return False
 
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
@@ -110,6 +131,9 @@ class RemediationEngine:
         # Safety gate
         safe = playbook.get("safe_for_auto", False)
         critical_ok = AUTO_REMEDIATE_CRITICAL or risk not in ("CRITICAL",)
+
+        if cmd is not None and not self._is_safe_command(cmd):
+            return {"action": "none", "reason": "Command not in whitelist or contains unsafe characters"}
 
         if self.dry_run:
             result = self._dry_run(cmd, rollback, playbook["description"])

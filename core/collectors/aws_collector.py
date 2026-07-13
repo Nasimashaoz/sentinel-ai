@@ -98,12 +98,33 @@ class AWSCollector:
         return events
 
     def _parse_event(self, ct_event: dict) -> Optional[dict]:
-        event_name = ct_event.get("EventName", "")
-        username = ct_event.get("Username", "unknown")
-        source_ip = ct_event.get("SourceIPAddress", "unknown")
-        event_time = ct_event.get("EventTime", datetime.now(timezone.utc))
-        resources = [r.get("ResourceName", "") for r in ct_event.get("Resources", [])]
+        # Handle both PascalCase and camelCase keys
+        get_val = lambda key: ct_event.get(key) or ct_event.get(key[:1].lower() + key[1:])
+
+        event_name = get_val("EventName") or ""
+        source_ip = get_val("SourceIPAddress") or "unknown"
+        event_time = get_val("EventTime") or datetime.now(timezone.utc)
+
+        resources_list = get_val("Resources") or []
+        resources = [r.get("ResourceName", "") or r.get("resourceName", "") for r in resources_list]
         resource_str = ", ".join(resources) if resources else "N/A"
+
+        # Parse username, accommodating userIdentity nesting
+        username = get_val("Username")
+        if not username:
+            user_id = get_val("UserIdentity")
+            if isinstance(user_id, dict):
+                user_type = user_id.get("type", "")
+                if user_type == "Root":
+                    username = "root"
+                else:
+                    arn = user_id.get("arn", "")
+                    if arn:
+                        username = arn.split(":")[-1]
+                    else:
+                        username = user_id.get("userName", "unknown")
+        if not username:
+            username = "unknown"
 
         # Root account usage — always CRITICAL
         if username == "root":

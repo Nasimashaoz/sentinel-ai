@@ -107,6 +107,9 @@ class RemediationEngine:
             except Exception:
                 pass
 
+        if cmd is not None and not self._is_safe_command(cmd):
+            return {"action": "none", "reason": "Command blocked by whitelist safety checks"}
+
         # Safety gate
         safe = playbook.get("safe_for_auto", False)
         critical_ok = AUTO_REMEDIATE_CRITICAL or risk not in ("CRITICAL",)
@@ -153,6 +156,26 @@ class RemediationEngine:
         except Exception as e:
             log.error(f"Remediation execution error: {e}")
             return {"action": "error", "command": cmd, "error": str(e)}
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        if not cmd:
+            return False
+
+        import re
+        for key, playbook in REMEDIATION_PLAYBOOK.items():
+            template = playbook.get("command")
+            if not template:
+                continue
+
+            escaped = re.escape(template)
+            # Replaces placeholders like \{source_ip\} with strict character class
+            pattern_str = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>`]+', escaped)
+            regex = re.compile(f"^{pattern_str}$")
+
+            if regex.match(cmd):
+                return True
+
+        return False
 
     def _audit(self, threat: dict, cmd: str, rollback: str, result: dict):
         entry = {

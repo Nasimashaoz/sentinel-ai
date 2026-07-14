@@ -17,6 +17,7 @@ import asyncio
 import logging
 import os
 import subprocess
+import re
 from datetime import datetime
 from pathlib import Path
 import json
@@ -78,13 +79,34 @@ class RemediationEngine:
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
 
+    def _is_safe_command(self, cmd: str) -> bool:
+        if cmd is None:
+            return False
+
+        for playbook in REMEDIATION_PLAYBOOK.values():
+            template_cmd = playbook.get("command")
+            if template_cmd is None:
+                continue
+
+            # Escape static parts, and match variables within explicitly escaped braces
+            escaped_template = re.escape(template_cmd)
+            # Replace escaped variable patterns (e.g. \{source_ip\}) with safe matching regex
+            # [^ \t\n\r\f\v;&|$<>`]+ matches safe characters, excluding space/tab/newline and shell metacharacters
+            pattern = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>`]+', escaped_template)
+
+            # The command must match exactly from start to end
+            if re.fullmatch(pattern, cmd):
+                return True
+
+        return False
+
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
         t_type = threat.get("type", "")
         risk = threat.get("risk", "LOW")
         playbook = REMEDIATION_PLAYBOOK.get(t_type)
 
-        if not playbook or not playbook.get("command"):
+        if not playbook or playbook.get("command") is None:
             return {"action": "none", "reason": "No playbook for this threat type"}
 
         # Build the command
@@ -97,6 +119,9 @@ class RemediationEngine:
             )
         except KeyError as e:
             return {"action": "none", "reason": f"Missing template variable: {e}"}
+
+        if cmd is not None and not self._is_safe_command(cmd):
+            return {"action": "error", "reason": "Command failed safety verification"}
 
         rollback = None
         if playbook.get("rollback"):

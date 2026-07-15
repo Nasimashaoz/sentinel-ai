@@ -20,6 +20,7 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 import json
+import re
 
 log = logging.getLogger(__name__)
 
@@ -73,10 +74,21 @@ REMEDIATION_PLAYBOOK = {
 class RemediationEngine:
     def __init__(self):
         self.dry_run = not AUTO_REMEDIATE
+        self.enabled = not self.dry_run
         if self.dry_run:
             log.info("🔒 Remediation: DRY RUN mode (set AUTO_REMEDIATE=true to enable)")
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        for playbook in REMEDIATION_PLAYBOOK.values():
+            template = playbook.get("command")
+            if template:
+                escaped = re.escape(template)
+                pattern = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>`]+', escaped)
+                if re.match(f"^{pattern}$", cmd):
+                    return True
+        return False
 
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
@@ -108,6 +120,9 @@ class RemediationEngine:
                 pass
 
         # Safety gate
+        if cmd is not None and not self._is_safe_command(cmd):
+            return {"action": "none", "reason": "Command not in whitelist"}
+
         safe = playbook.get("safe_for_auto", False)
         critical_ok = AUTO_REMEDIATE_CRITICAL or risk not in ("CRITICAL",)
 

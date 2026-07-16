@@ -44,6 +44,40 @@ class KubernetesCollector:
         if self.enabled:
             self._init_client()
 
+    def _parse_event(self, event) -> Optional[dict]:
+        event_time = getattr(event, "last_timestamp", None) or getattr(event, "event_time", None)
+        if not event_time:
+            event_time = datetime.now(timezone.utc)
+        reason = getattr(event, "reason", "")
+        msg = getattr(event, "message", "")
+        namespace = getattr(event.involved_object, "namespace", "") if hasattr(event, "involved_object") else getattr(event.metadata, "namespace", "")
+        name = getattr(event.involved_object, "name", "") if hasattr(event, "involved_object") else ""
+        kind = getattr(event.involved_object, "kind", "") if hasattr(event, "involved_object") else ""
+
+        if reason in ("BackOff", "OOMKilling", "Killed", "Failed"):
+            return {
+                "type": "K8S_POD_CRASH",
+                "source_ip": "kubernetes",
+                "service": f"k8s:{namespace}/{name}",
+                "namespace": namespace,
+                "resource": f"{kind}/{name}",
+                "reason": reason,
+                "raw": f"{reason}: {msg}",
+                "timestamp": event_time.isoformat() if hasattr(event_time, 'isoformat') else str(event_time),
+            }
+        elif reason in ("ErrImagePull", "ImagePullBackOff"):
+            return {
+                "type": "K8S_IMAGE_PULL_FAILURE",
+                "source_ip": "kubernetes",
+                "service": f"k8s:{namespace}/{name}",
+                "namespace": namespace,
+                "resource": f"{kind}/{name}",
+                "reason": reason,
+                "raw": f"{reason}: {msg}",
+                "timestamp": event_time.isoformat() if hasattr(event_time, 'isoformat') else str(event_time),
+            }
+        return None
+
     def _init_client(self):
         try:
             k8s_config.load_incluster_config()

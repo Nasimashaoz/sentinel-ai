@@ -93,46 +93,64 @@ class KubernetesCollector:
 
             for event in raw.items:
                 event_time = event.last_timestamp or event.event_time
-                if not event_time:
-                    continue
-                if event_time.replace(tzinfo=timezone.utc) < since:
+                if event_time and event_time.replace(tzinfo=timezone.utc) < since:
                     continue
 
-                reason = event.reason or ""
-                msg = event.message or ""
-                namespace = event.metadata.namespace
-                name = event.involved_object.name or ""
-                kind = event.involved_object.kind or ""
-
-                # Pod crash / OOMKilled
-                if reason in ("BackOff", "OOMKilling", "Killed", "Failed"):
-                    events.append({
-                        "type": "K8S_POD_CRASH",
-                        "source_ip": "kubernetes",
-                        "service": f"k8s:{namespace}/{name}",
-                        "namespace": namespace,
-                        "resource": f"{kind}/{name}",
-                        "reason": reason,
-                        "raw": f"{reason}: {msg}",
-                        "timestamp": event_time.isoformat(),
-                    })
-
-                # Image pull failure — possible supply chain attack
-                elif reason in ("ErrImagePull", "ImagePullBackOff"):
-                    events.append({
-                        "type": "K8S_IMAGE_PULL_FAILURE",
-                        "source_ip": "kubernetes",
-                        "service": f"k8s:{namespace}/{name}",
-                        "namespace": namespace,
-                        "resource": f"{kind}/{name}",
-                        "reason": reason,
-                        "raw": f"{reason}: {msg}",
-                        "timestamp": event_time.isoformat(),
-                    })
+                parsed = self._parse_event(event)
+                if parsed:
+                    events.append(parsed)
 
         except Exception as e:
             log.debug(f"K8s pod events error: {e}")
         return events
+
+    def _parse_event(self, event) -> Optional[dict]:
+        event_time = getattr(event, "last_timestamp", None) or getattr(event, "event_time", None)
+        if not event_time:
+            event_time = datetime.now(timezone.utc)
+
+        reason = getattr(event, "reason", "") or ""
+        msg = getattr(event, "message", "") or ""
+
+        metadata = getattr(event, "metadata", None)
+        involved_object = getattr(event, "involved_object", None)
+
+        namespace = ""
+        if metadata:
+            namespace = getattr(metadata, "namespace", "")
+        if not namespace and involved_object:
+            namespace = getattr(involved_object, "namespace", "")
+
+        name = getattr(involved_object, "name", "") if involved_object else ""
+        kind = getattr(involved_object, "kind", "") if involved_object else ""
+
+        # Pod crash / OOMKilled
+        if reason in ("BackOff", "OOMKilling", "Killed", "Failed"):
+            return {
+                "type": "K8S_POD_CRASH",
+                "source_ip": "kubernetes",
+                "service": f"k8s:{namespace}/{name}",
+                "namespace": namespace,
+                "resource": f"{kind}/{name}",
+                "reason": reason,
+                "raw": f"{reason}: {msg}",
+                "timestamp": event_time.isoformat(),
+            }
+
+        # Image pull failure — possible supply chain attack
+        elif reason in ("ErrImagePull", "ImagePullBackOff"):
+            return {
+                "type": "K8S_IMAGE_PULL_FAILURE",
+                "source_ip": "kubernetes",
+                "service": f"k8s:{namespace}/{name}",
+                "namespace": namespace,
+                "resource": f"{kind}/{name}",
+                "reason": reason,
+                "raw": f"{reason}: {msg}",
+                "timestamp": event_time.isoformat(),
+            }
+
+        return None
 
     def _collect_rbac_violations(self, since: datetime) -> list:
         """Detect Forbidden API calls indicating RBAC misuse."""

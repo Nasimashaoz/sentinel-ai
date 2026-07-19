@@ -1,21 +1,7 @@
-"""
-Sentinel AI — Auto-Remediation Engine (v2.0 preview)
-Automatically executes safe remediation actions for confirmed threats.
-
-Safety model:
-  - WHITELIST-only: only pre-approved actions are ever executed
-  - DRY_RUN mode by default: logs what WOULD be done, never executes
-  - Confirmation required for CRITICAL actions (unless AUTO_REMEDIATE_CRITICAL=true)
-  - Full audit log of every action attempted
-  - Rollback commands stored alongside every action
-
-Enable: AUTO_REMEDIATE=true in .env
-Dry run (default): AUTO_REMEDIATE=false  (logs actions without executing)
-"""
-
 import asyncio
 import logging
 import os
+import re
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -73,10 +59,28 @@ REMEDIATION_PLAYBOOK = {
 class RemediationEngine:
     def __init__(self):
         self.dry_run = not AUTO_REMEDIATE
+        self.enabled = AUTO_REMEDIATE
         if self.dry_run:
             log.info("🔒 Remediation: DRY RUN mode (set AUTO_REMEDIATE=true to enable)")
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        if not cmd:
+            return False
+
+        for threat_type, playbook in REMEDIATION_PLAYBOOK.items():
+            for action in ['command', 'rollback']:
+                template = playbook.get(action)
+                if template is None:
+                    continue
+
+                escaped = re.escape(template)
+                # re.escape explicitly escapes curly braces in 3.12+ (e.g. \{)
+                pattern = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>`]+', escaped)
+                if re.fullmatch(pattern, cmd):
+                    return True
+        return False
 
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
@@ -110,6 +114,10 @@ class RemediationEngine:
         # Safety gate
         safe = playbook.get("safe_for_auto", False)
         critical_ok = AUTO_REMEDIATE_CRITICAL or risk not in ("CRITICAL",)
+
+        # Safety whitelist check
+        if cmd is not None and not self._is_safe_command(cmd):
+            return {"action": "rejected", "reason": "Command not whitelisted"}
 
         if self.dry_run:
             result = self._dry_run(cmd, rollback, playbook["description"])

@@ -20,6 +20,7 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 import json
+import re
 
 log = logging.getLogger(__name__)
 
@@ -78,6 +79,25 @@ class RemediationEngine:
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
 
+    def _is_safe_command(self, cmd: str) -> bool:
+        for pb in REMEDIATION_PLAYBOOK.values():
+            tpl = pb.get("command")
+            if not tpl:
+                continue
+
+            # Escape the template but manually fix the curly braces for regex mapping
+            # re.escape() in Python 3.12 escapes '{' and '}'
+            escaped = re.escape(tpl)
+
+            # Replace escaped `{variable}` with a generic regex capturing typical command args
+            pattern_str = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>`]+', escaped)
+
+            # Add start/end bounds
+            pattern = re.compile(f"^{pattern_str}$")
+            if pattern.match(cmd):
+                return True
+        return False
+
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
         t_type = threat.get("type", "")
@@ -85,6 +105,9 @@ class RemediationEngine:
         playbook = REMEDIATION_PLAYBOOK.get(t_type)
 
         if not playbook or not playbook.get("command"):
+            # Some actions are alert only (e.g. AWS_ROOT_USAGE) and will have command=None
+            if playbook and playbook.get("command") is None:
+                return {"action": "none", "reason": playbook.get("description", "Alert only")}
             return {"action": "none", "reason": "No playbook for this threat type"}
 
         # Build the command
@@ -97,6 +120,9 @@ class RemediationEngine:
             )
         except KeyError as e:
             return {"action": "none", "reason": f"Missing template variable: {e}"}
+
+        if cmd is not None and not self._is_safe_command(cmd):
+            return {"action": "error", "reason": "Command not in whitelist"}
 
         rollback = None
         if playbook.get("rollback"):

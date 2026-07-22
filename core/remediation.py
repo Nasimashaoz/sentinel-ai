@@ -17,9 +17,10 @@ import asyncio
 import logging
 import os
 import subprocess
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 import json
+import re
 
 log = logging.getLogger(__name__)
 
@@ -73,10 +74,25 @@ REMEDIATION_PLAYBOOK = {
 class RemediationEngine:
     def __init__(self):
         self.dry_run = not AUTO_REMEDIATE
+        self.enabled = not self.dry_run
         if self.dry_run:
             log.info("🔒 Remediation: DRY RUN mode (set AUTO_REMEDIATE=true to enable)")
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        if cmd is None:
+            return True
+
+        for playbook in REMEDIATION_PLAYBOOK.values():
+            for key in ["command", "rollback"]:
+                template = playbook.get(key)
+                if template:
+                    escaped_template = re.escape(template)
+                    pattern = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>`]+', escaped_template)
+                    if bool(re.match(f"^{pattern}$", cmd)):
+                        return True
+        return False
 
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
@@ -106,6 +122,11 @@ class RemediationEngine:
                 )
             except Exception:
                 pass
+
+        if cmd is not None and not self._is_safe_command(cmd):
+            return {"action": "blocked", "reason": "Command validation failed (not in whitelist)", "command": cmd}
+        if rollback is not None and not self._is_safe_command(rollback):
+            return {"action": "blocked", "reason": "Rollback command validation failed (not in whitelist)", "command": rollback}
 
         # Safety gate
         safe = playbook.get("safe_for_auto", False)
@@ -156,7 +177,7 @@ class RemediationEngine:
 
     def _audit(self, threat: dict, cmd: str, rollback: str, result: dict):
         entry = {
-            "ts": datetime.utcnow().isoformat(),
+            "ts": datetime.now(timezone.utc).isoformat(),
             "threat_type": threat.get("type"),
             "risk": threat.get("risk"),
             "source_ip": threat.get("source_ip"),

@@ -134,6 +134,42 @@ class KubernetesCollector:
             log.debug(f"K8s pod events error: {e}")
         return events
 
+    def _parse_event(self, event) -> Optional[dict]:
+        event_time = getattr(event, "last_timestamp", None) or getattr(event, "event_time", None)
+        if not event_time:
+            event_time = datetime.now(timezone.utc)
+
+        reason = getattr(event, "reason", "")
+        msg = getattr(event, "message", "")
+
+        namespace = getattr(event.metadata, "namespace", None) if hasattr(event, "metadata") and event.metadata else getattr(event.involved_object, "namespace", "")
+        name = getattr(event.involved_object, "name", "")
+        kind = getattr(event.involved_object, "kind", "")
+
+        if reason in ("BackOff", "OOMKilling", "Killed", "Failed"):
+            return {
+                "type": "K8S_POD_CRASH",
+                "source_ip": "kubernetes",
+                "service": f"k8s:{namespace}/{name}",
+                "namespace": namespace,
+                "resource": f"{kind}/{name}",
+                "reason": reason,
+                "raw": f"{reason}: {msg}",
+                "timestamp": event_time.isoformat(),
+            }
+        elif reason in ("ErrImagePull", "ImagePullBackOff"):
+            return {
+                "type": "K8S_IMAGE_PULL_FAILURE",
+                "source_ip": "kubernetes",
+                "service": f"k8s:{namespace}/{name}",
+                "namespace": namespace,
+                "resource": f"{kind}/{name}",
+                "reason": reason,
+                "raw": f"{reason}: {msg}",
+                "timestamp": event_time.isoformat(),
+            }
+        return None
+
     def _collect_rbac_violations(self, since: datetime) -> list:
         """Detect Forbidden API calls indicating RBAC misuse."""
         events = []

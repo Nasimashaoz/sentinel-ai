@@ -70,13 +70,37 @@ REMEDIATION_PLAYBOOK = {
 }
 
 
+import re
+
 class RemediationEngine:
     def __init__(self):
         self.dry_run = not AUTO_REMEDIATE
+        self.enabled = not self.dry_run
         if self.dry_run:
             log.info("🔒 Remediation: DRY RUN mode (set AUTO_REMEDIATE=true to enable)")
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        if cmd is None:
+            return True
+
+        for playbook in REMEDIATION_PLAYBOOK.values():
+            template = playbook.get("command")
+            if not template:
+                continue
+
+            # Convert template with {var} to a robust regex:
+            # Escape the string first
+            escaped_template = re.escape(template)
+            # Replace the escaped variable blocks like \{var\} with a strict pattern.
+            # Avoid using \s and explicitly mention spaces and standard whitespace chars to avoid Python 3.12 bad escape error.
+            pattern = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>`]+', escaped_template)
+
+            # The final regex must exactly match the cmd string from start to end
+            if re.match(f"^{pattern}$", cmd):
+                return True
+        return False
 
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
@@ -106,6 +130,12 @@ class RemediationEngine:
                 )
             except Exception:
                 pass
+
+        # Verify commands against whitelist
+        if cmd is not None and not self._is_safe_command(cmd):
+            return {"action": "rejected", "reason": "Command not in whitelist"}
+        if rollback is not None and not self._is_safe_command(rollback):
+            return {"action": "rejected", "reason": "Rollback not in whitelist"}
 
         # Safety gate
         safe = playbook.get("safe_for_auto", False)

@@ -1,0 +1,225 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.13, pytest-9.1.1, pluggy-1.6.0
+rootdir: /app
+configfile: pyproject.toml
+plugins: cov-7.1.0, anyio-4.14.2, asyncio-1.4.0
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 37 items
+
+tests/test_alerts.py ......                                              [ 16%]
+tests/test_collectors.py .FF.FF                                          [ 32%]
+tests/test_compliance.py ..                                              [ 37%]
+tests/test_remediation.py FFFF                                           [ 48%]
+tests/test_report.py .F.                                                 [ 56%]
+tests/test_scorer.py ......                                              [ 72%]
+tests/test_threat_intel.py ........../app/venv/lib/python3.12/site-packages/coverage/inorout.py:561: CoverageWarning: Module collectors was never imported. (module-not-imported); see https://coverage.readthedocs.io/en/7.15.2/messages.html#warning-module-not-imported
+  self.warn(f"Module {pkg} was never imported.", slug="module-not-imported")
+                                    [100%]
+
+=================================== FAILURES ===================================
+_____________ TestKubernetesCollector.test_parse_oom_killed_event ______________
+
+self = <tests.test_collectors.TestKubernetesCollector object at 0x7f6daa3c15e0>
+
+    def test_parse_oom_killed_event(self):
+        from unittest.mock import patch, MagicMock
+        with patch.dict(os.environ, {"K8S_ENABLED": "false"}):
+            from core.collectors.kubernetes_collector import KubernetesCollector
+            c = KubernetesCollector()
+            mock_event = MagicMock()
+            mock_event.reason = "OOMKilling"
+            mock_event.message = "Memory limit exceeded for container app"
+            mock_event.involved_object.name = "my-pod-abc123"
+            mock_event.involved_object.namespace = "production"
+            mock_event.last_timestamp = None
+            mock_event.event_time = None
+>           result = c._parse_event(mock_event)
+                     ^^^^^^^^^^^^^^
+E           AttributeError: 'KubernetesCollector' object has no attribute '_parse_event'
+
+tests/test_collectors.py:35: AttributeError
+____________ TestKubernetesCollector.test_parse_image_pull_backoff _____________
+
+self = <tests.test_collectors.TestKubernetesCollector object at 0x7f6daa3c1880>
+
+    def test_parse_image_pull_backoff(self):
+        from unittest.mock import patch, MagicMock
+        with patch.dict(os.environ, {"K8S_ENABLED": "false"}):
+            from core.collectors.kubernetes_collector import KubernetesCollector
+            c = KubernetesCollector()
+            mock_event = MagicMock()
+            mock_event.reason = "BackOff"
+            mock_event.message = "Back-off pulling image \"private.registry/app:latest\""
+            mock_event.involved_object.name = "my-deployment-xyz"
+            mock_event.involved_object.namespace = "default"
+            mock_event.last_timestamp = None
+            mock_event.event_time = None
+>           result = c._parse_event(mock_event)
+                     ^^^^^^^^^^^^^^
+E           AttributeError: 'KubernetesCollector' object has no attribute '_parse_event'
+
+tests/test_collectors.py:52: AttributeError
+____________________ TestAWSCollector.test_parse_root_login ____________________
+
+self = <tests.test_collectors.TestAWSCollector object at 0x7f6daa3c1df0>
+
+    def test_parse_root_login(self):
+        from unittest.mock import patch
+        with patch.dict(os.environ, {"AWS_ENABLED": "false"}):
+            from core.collectors.aws_collector import AWSCollector
+            c = AWSCollector()
+            event = {
+                "eventName": "ConsoleLogin",
+                "userIdentity": {"type": "Root", "arn": "arn:aws:iam::123:root"},
+                "sourceIPAddress": "1.2.3.4",
+                "eventTime": "2026-04-13T08:00:00Z",
+                "requestParameters": None,
+            }
+            result = c._parse_event(event)
+>           assert result is not None
+E           assert None is not None
+
+tests/test_collectors.py:78: AssertionError
+_______________ TestAWSCollector.test_parse_cloudtrail_disabled ________________
+
+self = <tests.test_collectors.TestAWSCollector object at 0x7f6daa3c2090>
+
+    def test_parse_cloudtrail_disabled(self):
+        from unittest.mock import patch
+        with patch.dict(os.environ, {"AWS_ENABLED": "false"}):
+            from core.collectors.aws_collector import AWSCollector
+            c = AWSCollector()
+            event = {
+                "eventName": "StopLogging",
+                "userIdentity": {"type": "IAMUser", "arn": "arn:aws:iam::123:user/hacker"},
+                "sourceIPAddress": "5.6.7.8",
+                "eventTime": "2026-04-13T08:00:00Z",
+                "requestParameters": None,
+            }
+            result = c._parse_event(event)
+>           assert result is not None
+E           assert None is not None
+
+tests/test_collectors.py:95: AssertionError
+________________ TestRemediationSafety.test_dry_run_by_default _________________
+
+self = <tests.test_remediation.TestRemediationSafety object at 0x7f6daa3c11f0>
+tmp_path = PosixPath('/tmp/pytest-of-jules/pytest-1/test_dry_run_by_default0')
+
+    def test_dry_run_by_default(self, tmp_path):
+        engine = self._make_engine(tmp_path, auto=False)
+>       assert engine.enabled is False
+               ^^^^^^^^^^^^^^
+E       AttributeError: 'RemediationEngine' object has no attribute 'enabled'
+
+tests/test_remediation.py:27: AttributeError
+_________ TestRemediationSafety.test_only_whitelisted_commands_allowed _________
+
+self = <tests.test_remediation.TestRemediationSafety object at 0x7f6daa3c0680>
+tmp_path = PosixPath('/tmp/pytest-of-jules/pytest-1/test_only_whitelisted_commands0')
+
+    def test_only_whitelisted_commands_allowed(self, tmp_path):
+        engine = self._make_engine(tmp_path, auto=True)
+        # Non-whitelisted command must be rejected
+>       result = engine._is_safe_command("rm -rf /")
+                 ^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: 'RemediationEngine' object has no attribute '_is_safe_command'
+
+tests/test_remediation.py:32: AttributeError
+______________ TestRemediationSafety.test_fail2ban_is_whitelisted ______________
+
+self = <tests.test_remediation.TestRemediationSafety object at 0x7f6daa3c2570>
+tmp_path = PosixPath('/tmp/pytest-of-jules/pytest-1/test_fail2ban_is_whitelisted0')
+
+    def test_fail2ban_is_whitelisted(self, tmp_path):
+        engine = self._make_engine(tmp_path, auto=True)
+>       result = engine._is_safe_command("fail2ban-client set sshd banip 1.2.3.4")
+                 ^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: 'RemediationEngine' object has no attribute '_is_safe_command'
+
+tests/test_remediation.py:37: AttributeError
+___________ TestRemediationSafety.test_iptables_drop_is_whitelisted ____________
+
+self = <tests.test_remediation.TestRemediationSafety object at 0x7f6daa3c28d0>
+tmp_path = PosixPath('/tmp/pytest-of-jules/pytest-1/test_iptables_drop_is_whitelis0')
+
+    def test_iptables_drop_is_whitelisted(self, tmp_path):
+        engine = self._make_engine(tmp_path, auto=True)
+>       result = engine._is_safe_command("iptables -A INPUT -s 1.2.3.4 -j DROP")
+                 ^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: 'RemediationEngine' object has no attribute '_is_safe_command'
+
+tests/test_remediation.py:42: AttributeError
+________________________ test_save_incident_and_report _________________________
+
+    def test_save_incident_and_report():
+        with tempfile.TemporaryDirectory() as tmpdir:
+            gen = ReportGenerator(data_dir=tmpdir)
+            gen.save_incident({
+                "risk": "HIGH",
+                "type": "BRUTE_FORCE",
+                "source_ip": "1.2.3.4",
+                "service": "SSH",
+                "count": 50,
+                "timestamp": "2026-04-13T10:00:00",
+                "ai_analysis": "Brute force from known scanner.",
+                "remediation": "iptables -A INPUT -s 1.2.3.4 -j DROP",
+            })
+            report = gen.generate_json_report(days=7)
+>           assert report["total_incidents"] == 1
+E           assert 0 == 1
+
+tests/test_report.py:35: AssertionError
+=============================== warnings summary ===============================
+tests/test_report.py::test_empty_report_html
+  /app/reports/generator.py:31: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    cutoff = datetime.utcnow() - timedelta(days=days)
+
+tests/test_report.py::test_empty_report_html
+  /app/reports/generator.py:73: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    <div class="meta">Period: Last {days} days &nbsp;•&nbsp; Generated: {datetime.utcnow().strftime('%Y-%m-%d %H:%M UTC')}</div>
+
+tests/test_report.py::test_save_incident_and_report
+tests/test_report.py::test_json_report_structure
+  /app/reports/generator.py:91: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    cutoff = datetime.utcnow() - timedelta(days=days)
+
+tests/test_report.py::test_save_incident_and_report
+tests/test_report.py::test_json_report_structure
+  /app/reports/generator.py:97: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    "generated_at": datetime.utcnow().isoformat(),
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.13-final-0 _______________
+
+Name                                      Stmts   Miss  Cover
+-------------------------------------------------------------
+core/__init__.py                              0      0   100%
+core/agent.py                                64     64     0%
+core/analyzer.py                             49     49     0%
+core/collector.py                           113    113     0%
+core/collectors/aws_collector.py             70     38    46%
+core/collectors/kubernetes_collector.py     114     91    20%
+core/compliance.py                           61     12    80%
+core/file_monitor.py                         73     73     0%
+core/ollama_analyzer.py                      58     58     0%
+core/remediation.py                          62     40    35%
+core/scorer.py                               12      1    92%
+core/telegram_bot.py                        124    124     0%
+core/threat_intel.py                        115     48    58%
+reports/__init__.py                           0      0   100%
+reports/generator.py                         51     12    76%
+-------------------------------------------------------------
+TOTAL                                       966    723    25%
+=========================== short test summary info ============================
+FAILED tests/test_collectors.py::TestKubernetesCollector::test_parse_oom_killed_event
+FAILED tests/test_collectors.py::TestKubernetesCollector::test_parse_image_pull_backoff
+FAILED tests/test_collectors.py::TestAWSCollector::test_parse_root_login - as...
+FAILED tests/test_collectors.py::TestAWSCollector::test_parse_cloudtrail_disabled
+FAILED tests/test_remediation.py::TestRemediationSafety::test_dry_run_by_default
+FAILED tests/test_remediation.py::TestRemediationSafety::test_only_whitelisted_commands_allowed
+FAILED tests/test_remediation.py::TestRemediationSafety::test_fail2ban_is_whitelisted
+FAILED tests/test_remediation.py::TestRemediationSafety::test_iptables_drop_is_whitelisted
+FAILED tests/test_report.py::test_save_incident_and_report - assert 0 == 1
+=================== 9 failed, 28 passed, 6 warnings in 3.47s ===================

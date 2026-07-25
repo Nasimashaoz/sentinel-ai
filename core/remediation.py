@@ -17,6 +17,7 @@ import asyncio
 import logging
 import os
 import subprocess
+import re
 from datetime import datetime
 from pathlib import Path
 import json
@@ -111,6 +112,11 @@ class RemediationEngine:
         safe = playbook.get("safe_for_auto", False)
         critical_ok = AUTO_REMEDIATE_CRITICAL or risk not in ("CRITICAL",)
 
+        if cmd is not None and not self._is_safe_command(cmd):
+            return {"action": "error", "reason": "Command not whitelisted"}
+        if rollback is not None and not self._is_safe_command(rollback):
+            return {"action": "error", "reason": "Rollback command not whitelisted"}
+
         if self.dry_run:
             result = self._dry_run(cmd, rollback, playbook["description"])
         elif safe and critical_ok:
@@ -125,6 +131,20 @@ class RemediationEngine:
 
         self._audit(threat, cmd, rollback, result)
         return result
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        if cmd is None:
+            return True
+        for playbook in REMEDIATION_PLAYBOOK.values():
+            for key in ("command", "rollback"):
+                template = playbook.get(key)
+                if template:
+                    escaped_template = re.escape(template)
+                    pattern_str = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>`]+', escaped_template)
+                    pattern = f"^{pattern_str}$"
+                    if re.match(pattern, cmd):
+                        return True
+        return False
 
     def _dry_run(self, cmd: str, rollback: str, description: str) -> dict:
         log.info(f"🔍 DRY RUN — would execute: {cmd}")

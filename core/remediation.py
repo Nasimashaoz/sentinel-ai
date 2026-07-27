@@ -14,6 +14,7 @@ Dry run (default): AUTO_REMEDIATE=false  (logs actions without executing)
 """
 
 import asyncio
+import re
 import logging
 import os
 import subprocess
@@ -70,13 +71,38 @@ REMEDIATION_PLAYBOOK = {
 }
 
 
+
 class RemediationEngine:
     def __init__(self):
+        self.enabled = AUTO_REMEDIATE
         self.dry_run = not AUTO_REMEDIATE
         if self.dry_run:
             log.info("🔒 Remediation: DRY RUN mode (set AUTO_REMEDIATE=true to enable)")
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        if not cmd:
+            return False
+
+        for playbook in REMEDIATION_PLAYBOOK.values():
+            template = playbook.get("command")
+            if template:
+                # Escape the template string first, but handle the curly brace variables
+                escaped = re.escape(template)
+                # Replace the explicitly escaped \{var\} with a regex matching safe characters
+                pattern = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>`]+', escaped)
+                if re.fullmatch(pattern, cmd):
+                    return True
+
+            rollback_template = playbook.get("rollback")
+            if rollback_template:
+                escaped = re.escape(rollback_template)
+                pattern = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>`]+', escaped)
+                if re.fullmatch(pattern, cmd):
+                    return True
+
+        return False
 
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
@@ -84,7 +110,7 @@ class RemediationEngine:
         risk = threat.get("risk", "LOW")
         playbook = REMEDIATION_PLAYBOOK.get(t_type)
 
-        if not playbook or not playbook.get("command"):
+        if not playbook or playbook.get("command") is None:
             return {"action": "none", "reason": "No playbook for this threat type"}
 
         # Build the command
@@ -106,6 +132,12 @@ class RemediationEngine:
                 )
             except Exception:
                 pass
+
+        if cmd is not None and not self._is_safe_command(cmd):
+            return {"action": "error", "reason": "Command rejected by safety whitelist"}
+
+        if rollback is not None and not self._is_safe_command(rollback):
+            rollback = None
 
         # Safety gate
         safe = playbook.get("safe_for_auto", False)

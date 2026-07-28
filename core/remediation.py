@@ -17,7 +17,7 @@ import asyncio
 import logging
 import os
 import subprocess
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 import json
 
@@ -73,10 +73,31 @@ REMEDIATION_PLAYBOOK = {
 class RemediationEngine:
     def __init__(self):
         self.dry_run = not AUTO_REMEDIATE
+        self.enabled = not self.dry_run
         if self.dry_run:
             log.info("🔒 Remediation: DRY RUN mode (set AUTO_REMEDIATE=true to enable)")
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        import re
+        for playbook in REMEDIATION_PLAYBOOK.values():
+            template = playbook.get("command")
+            if template is None:
+                continue
+
+            # Escape static parts, replace {variable} with regex
+            escaped_template = re.escape(template)
+
+            # replace variables with safe character class
+            # memory says: avoid using \s in re.sub() replacement strings... use explicit whitespace characters
+            # character class explicitly excluding backticks (e.g., [^ 	\n\r\f\v;&|$<>`]+)
+            pattern_str = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>`]+', escaped_template)
+
+            # match entire string
+            if re.fullmatch(pattern_str, cmd):
+                return True
+        return False
 
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
@@ -106,6 +127,11 @@ class RemediationEngine:
                 )
             except Exception:
                 pass
+
+        # Validate command against whitelist playbook
+        if cmd is not None and not self._is_safe_command(cmd):
+            log.error(f"Command failed safety validation: {cmd}")
+            return {"action": "rejected", "reason": "Command failed safety validation", "command": cmd}
 
         # Safety gate
         safe = playbook.get("safe_for_auto", False)
@@ -156,7 +182,7 @@ class RemediationEngine:
 
     def _audit(self, threat: dict, cmd: str, rollback: str, result: dict):
         entry = {
-            "ts": datetime.utcnow().isoformat(),
+            "ts": datetime.now(timezone.utc).isoformat(),
             "threat_type": threat.get("type"),
             "risk": threat.get("risk"),
             "source_ip": threat.get("source_ip"),

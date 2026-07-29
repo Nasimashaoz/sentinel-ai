@@ -98,15 +98,20 @@ class AWSCollector:
         return events
 
     def _parse_event(self, ct_event: dict) -> Optional[dict]:
-        event_name = ct_event.get("EventName", "")
-        username = ct_event.get("Username", "unknown")
-        source_ip = ct_event.get("SourceIPAddress", "unknown")
-        event_time = ct_event.get("EventTime", datetime.now(timezone.utc))
-        resources = [r.get("ResourceName", "") for r in ct_event.get("Resources", [])]
+        event_name = ct_event.get("EventName") or ct_event.get("eventName") or ""
+        username = ct_event.get("Username") or ct_event.get("userName") or "unknown"
+        source_ip = ct_event.get("SourceIPAddress") or ct_event.get("sourceIPAddress") or "unknown"
+        event_time = ct_event.get("EventTime") or ct_event.get("eventTime") or datetime.now(timezone.utc)
+
+        resources_list = ct_event.get("Resources") or ct_event.get("resources") or []
+        resources = [r.get("ResourceName") or r.get("resourceName") or "" for r in resources_list]
         resource_str = ", ".join(resources) if resources else "N/A"
 
         # Root account usage — always CRITICAL
-        if username == "root":
+        user_identity = ct_event.get("userIdentity") or ct_event.get("UserIdentity") or {}
+        is_root = username == "root" or user_identity.get("type") == "Root"
+
+        if is_root:
             return {
                 "type": "AWS_ROOT_USAGE",
                 "source_ip": source_ip,

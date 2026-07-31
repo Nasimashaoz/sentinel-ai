@@ -17,7 +17,8 @@ import asyncio
 import logging
 import os
 import subprocess
-from datetime import datetime
+import re
+from datetime import datetime, timezone
 from pathlib import Path
 import json
 
@@ -73,6 +74,7 @@ REMEDIATION_PLAYBOOK = {
 class RemediationEngine:
     def __init__(self):
         self.dry_run = not AUTO_REMEDIATE
+        self.enabled = not self.dry_run
         if self.dry_run:
             log.info("🔒 Remediation: DRY RUN mode (set AUTO_REMEDIATE=true to enable)")
         else:
@@ -111,6 +113,11 @@ class RemediationEngine:
         safe = playbook.get("safe_for_auto", False)
         critical_ok = AUTO_REMEDIATE_CRITICAL or risk not in ("CRITICAL",)
 
+        if cmd is not None and not self._is_safe_command(cmd):
+            return {"action": "rejected", "reason": "Command failed safety validation", "command": cmd}
+        if rollback is not None and not self._is_safe_command(rollback):
+            return {"action": "rejected", "reason": "Rollback failed safety validation", "rollback": rollback}
+
         if self.dry_run:
             result = self._dry_run(cmd, rollback, playbook["description"])
         elif safe and critical_ok:
@@ -125,6 +132,22 @@ class RemediationEngine:
 
         self._audit(threat, cmd, rollback, result)
         return result
+
+    def _is_safe_command(self, command: str) -> bool:
+        if not command:
+            return True
+
+        for playbook in REMEDIATION_PLAYBOOK.values():
+            for key in ("command", "rollback"):
+                template = playbook.get(key)
+                if not template:
+                    continue
+
+                escaped = re.escape(template)
+                pattern = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>`]+', escaped)
+                if re.fullmatch(pattern, command):
+                    return True
+        return False
 
     def _dry_run(self, cmd: str, rollback: str, description: str) -> dict:
         log.info(f"🔍 DRY RUN — would execute: {cmd}")
@@ -156,7 +179,7 @@ class RemediationEngine:
 
     def _audit(self, threat: dict, cmd: str, rollback: str, result: dict):
         entry = {
-            "ts": datetime.utcnow().isoformat(),
+            "ts": datetime.now(timezone.utc).isoformat(),
             "threat_type": threat.get("type"),
             "risk": threat.get("risk"),
             "source_ip": threat.get("source_ip"),

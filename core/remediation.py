@@ -17,6 +17,7 @@ import asyncio
 import logging
 import os
 import subprocess
+import re
 from datetime import datetime
 from pathlib import Path
 import json
@@ -73,10 +74,33 @@ REMEDIATION_PLAYBOOK = {
 class RemediationEngine:
     def __init__(self):
         self.dry_run = not AUTO_REMEDIATE
+        self.enabled = not self.dry_run
         if self.dry_run:
             log.info("🔒 Remediation: DRY RUN mode (set AUTO_REMEDIATE=true to enable)")
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
+
+    def _is_safe_command(self, cmd: str) -> bool:
+        if cmd is None:
+            return True
+
+        for threat_info in REMEDIATION_PLAYBOOK.values():
+            template = threat_info.get("command")
+            if not template:
+                continue
+
+            # Escape the template string first
+            escaped_template = re.escape(template)
+
+            # Replace escaped `{variable}` with safe regex class
+            # Ensure strict character classes exclude backticks as required by guidelines
+            safe_regex = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>`]+', escaped_template)
+
+            # Match entire string explicitly
+            if re.fullmatch(safe_regex, cmd):
+                return True
+
+        return False
 
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
@@ -106,6 +130,13 @@ class RemediationEngine:
                 )
             except Exception:
                 pass
+
+        # Validate against the strict whitelist safety policy
+        if cmd is not None and not self._is_safe_command(cmd):
+            return {"action": "none", "reason": "Command rejected by safety whitelist"}
+
+        if rollback is not None and not self._is_safe_command(rollback):
+            return {"action": "none", "reason": "Rollback command rejected by safety whitelist"}
 
         # Safety gate
         safe = playbook.get("safe_for_auto", False)

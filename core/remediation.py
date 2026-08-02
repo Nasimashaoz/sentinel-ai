@@ -78,25 +78,57 @@ class RemediationEngine:
         else:
             log.warning("⚠️ Remediation: LIVE mode — will execute commands automatically")
 
+    def _is_safe_command(self, cmd: str) -> bool:
+        if not cmd:
+            return True
+        import re
+        for key, pb in REMEDIATION_PLAYBOOK.items():
+            template = pb.get("command")
+            if not template:
+                continue
+            # Escape the template but make placeholders match valid arg values
+            escaped_template = re.escape(template)
+            # Find all \{variable\} placeholders and replace with a strict alphanumeric+dots matcher.
+            # Note: in Python 3.12+ \{ and \} are used by re.escape
+            pattern_str = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>`]+', escaped_template)
+            pattern_str = '^' + pattern_str + '$'
+            if re.match(pattern_str, cmd):
+                return True
+
+            # Check rollbacks as well
+            rollback_template = pb.get("rollback")
+            if rollback_template:
+                escaped_rollback = re.escape(rollback_template)
+                rollback_pattern = re.sub(r'\\\{[a-zA-Z0-9_]+\\\}', r'[^ \t\n\r\f\v;&|$<>`]+', escaped_rollback)
+                rollback_pattern = '^' + rollback_pattern + '$'
+                if re.match(rollback_pattern, cmd):
+                    return True
+        return False
+
     async def handle(self, threat: dict) -> dict:
         """Attempt remediation for a threat. Returns action result."""
         t_type = threat.get("type", "")
         risk = threat.get("risk", "LOW")
         playbook = REMEDIATION_PLAYBOOK.get(t_type)
 
-        if not playbook or not playbook.get("command"):
+        if not playbook:
             return {"action": "none", "reason": "No playbook for this threat type"}
 
         # Build the command
-        try:
-            cmd = playbook["command"].format(
-                source_ip=threat.get("source_ip", ""),
-                pid=threat.get("pid", ""),
-                resource=threat.get("resource", ""),
-                namespace=threat.get("namespace", "default"),
-            )
-        except KeyError as e:
-            return {"action": "none", "reason": f"Missing template variable: {e}"}
+        cmd = None
+        if playbook.get("command"):
+            try:
+                cmd = playbook["command"].format(
+                    source_ip=threat.get("source_ip", ""),
+                    pid=threat.get("pid", ""),
+                    resource=threat.get("resource", ""),
+                    namespace=threat.get("namespace", "default"),
+                )
+            except KeyError as e:
+                return {"action": "none", "reason": f"Missing template variable: {e}"}
+
+        if cmd is not None and not self._is_safe_command(cmd):
+            return {"action": "rejected", "reason": "Command not dynamically validated against whitelist playbook"}
 
         rollback = None
         if playbook.get("rollback"):
@@ -104,8 +136,13 @@ class RemediationEngine:
                 rollback = playbook["rollback"].format(
                     source_ip=threat.get("source_ip", ""),
                 )
+                if not self._is_safe_command(rollback):
+                    rollback = None
             except Exception:
                 pass
+
+        if not cmd:
+            return {"action": "none", "reason": "No command mapped for this threat type"}
 
         # Safety gate
         safe = playbook.get("safe_for_auto", False)
